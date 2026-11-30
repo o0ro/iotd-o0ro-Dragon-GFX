@@ -13,11 +13,11 @@ Graphics mod (`dragon_gfx.dll`) with widescreen support, FPS limit and many disp
 
 ## Requirements
 - **The I of the Dragon – English Steam version.** Other versions are not supported.
-- **[o0ro Modpatcher](https://github.com/o0ro?tab=repositories) – required for installation.** It patches the game EXE so the mod is loaded.
+- **[o0ro Modpatcher](https://github.com/o0ro/The-I-of-the-Dragon---o0ro-Modpatcher) – required for installation.** It patches the game EXE so the mod is loaded.
 
 ## Installation
-1. Copy `dragon_gfx.dll` (from the Releases) into the game folder.
-2. Create an empty folder `dragon_gfx-mod` in the game folder. The mod stores its settings there (`dragon_gfx.ini`, `dragon_gfx.log`).
+1. Extract the release ZIP into the game folder. It contains `dragon_gfx.dll` and the folder `dragon_gfx-mod`.
+2. The mod stores its settings in the folder `dragon_gfx-mod` (`dragon_gfx.ini`, `dragon_gfx.log`).
 3. Run the **o0ro Modpatcher** and enable **Dragon GFX** (it makes the game load `dragon_gfx.dll` instead of `d3d8.dll`).
 4. Optional: `fenstermodus_an.reg` / `fenstermodus_aus.reg` switch the game's window mode on / off (double-click).
 5. Optional: a custom d3d8 wrapper can be placed at `dragon_gfx-mod/wrapper/d3d8.dll`.
