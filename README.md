@@ -6,7 +6,7 @@ Graphics mod (`dragon_gfx.dll`) for **The I of the Dragon**: widescreen, higher 
 
 ## Requirements
 - **The I of the Dragon – English Steam version.** Other versions are not supported.
-- **[o0ro Modpatcher](https://github.com/o0ro/The-I-of-the-Dragon---o0ro-Modpatcher) – required for installation.** It patches the game EXE so the mod is loaded.
+- **[o0ro Modpatcher](https://github.com/o0ro/iotd-o0ro-Modpatcher) – required for installation.** It patches the game EXE so the mod is loaded.
 
 ## Installation
 1. Extract the release ZIP into the game folder. It contains `dragon_gfx.dll` and the folder `dragon_gfx-mod`.
