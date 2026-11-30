@@ -88,7 +88,7 @@ static void scat(char *d, const char *s) { scpy(d + slen(d), s); }
 
 /* --- Paths, log, INI --------------------------------------------------- */
 #define MODDIR "dragon_gfx-mod\\"   /* v45: mod folder in the game directory (formerly grafikmod) */
-#define GFX_VNUM "0.88"   /* shown as v0.XX */
+#define GFX_VNUM "0.92"   /* shown as v0.XX */
 #define GFX_VER "v" GFX_VNUM
 static HMODULE g_self;
 static char g_dir[260], g_ini[300], g_log[300];
@@ -1906,9 +1906,9 @@ static const GSET gset[] = {
  { "LOD AUS",            "Graphics\\Models",   "DisableLOD",           'b', 0, 1, 2, {"0","1"} },
  { "BUMPMAPPING",        "Graphics\\Models",   "BumpMapping",          'b', 0, 1, 2, {"0","1"} },
  { "BUMP-DISTANZ",       "Graphics\\Models",   "BumpDistance",         'f', 1, 4, 5, {"20","40","80","120","200"} },
- { "SCHATTEN-TEXTUR",    "Graphics\\Shadows",  "TextureSize",          'i', 0, 4, 5, {"128","256","512","1024","2048"} },
+ { "SCHATTENAUFLOESUNG", "Graphics\\Shadows",  "TextureSize",          'i', 0, 4, 6, {"128","256","512","1024","2048","4096"} },   /* v0.90: + 4096; v0.91: 8192 removed (32-bit address space, crash at 0x58E7CA) */
  { "SCHATTEN-FILTER",    "Graphics\\Shadows",  "FilterType",           'i', 2, 2, 3, {"0","1","2"} },
- { "SCHATTEN-DISTANZ",   "Graphics\\Shadows",  "FastShadowDistance",   'f', 0, 3, 4, {"30","60","100","200"} },
+ { "SCHATTEN-DISTANZ",   "Graphics\\Shadows",  "FastShadowDistance",   'f', 0, 3, 7, {"30","60","100","200","300","500","1000"} },   /* v0.90: + 300, 500, 1000 */
  { "STENCIL-SCHATTEN",   "Graphics",           "StencilShadows",       'b', 0,-1, 2, {"0","1"} },
  { "SICHTWEITE",         "Graphics",           "FarPlane",             'f', 0, 2, 8, {"1000","1500","2000","3000","4500","6000","9000","12000"} },
  { "OBJEKT-SICHTWEITE",  "Graphics",           "ObjectsFarPlane",      'f', 0, 2, 8, {"900","1500","2000","3000","4500","6000","9000","12000"} },
@@ -1934,9 +1934,9 @@ static const char *const gtip[] = {
  "LOD = VEREINFACHTE MODELLE IN DER FERNE. AN = IMMER DAS VOLLE MODELL (SCHOENER, MEHR LAST).",
  "RELIEF-EFFEKT AUF OBERFLAECHEN (SCHUPPEN, MAUERWERK) DURCH LICHT UND SCHATTEN.",
  "BIS ZU DIESER ENTFERNUNG WIRD BUMPMAPPING GEZEICHNET.",
- "AUFLOESUNG DER FIGUREN-SCHATTEN IN PIXEL. HOEHER = SCHAERFERE SCHATTEN.",
+ "AUFLOESUNG DER FIGUREN-SCHATTEN IN PIXEL. HOEHER = SCHAERFERE SCHATTEN. 4096 BRAUCHT CA. 90-180 MB SPEICHER UND WIRKT NACH NEUSTART. MEHR GEHT NICHT: DAS 32-BIT-SPIEL HAT DANN KEINEN SPEICHER MEHR.",
  "WEICHZEICHNEN DER SCHATTENKANTEN (0 AUS, 2 AM WEICHSTEN).",
- "BIS ZU DIESER ENTFERNUNG WERDEN FIGUREN-SCHATTEN GENAU BERECHNET, DAHINTER VEREINFACHT.",
+ "BIS ZU DIESER ENTFERNUNG WERDEN FIGUREN-SCHATTEN GENAU BERECHNET (IN STUFEN VOLLE, HALBE, VIERTEL AUFLOESUNG), DAHINTER VEREINFACHT. HOEHER = SCHARFE SCHATTEN WEITER WEG, KOSTET FPS.",
  "ANDERE, EXAKTE SCHATTENTECHNIK. KANN IN DIESEM SPIEL FEHLER UND FPS-EINBRUECHE VERURSACHEN - STANDARD AUS.",
  "MAXIMALE ZEICHENENTFERNUNG DER LANDSCHAFT. DER NEBEL ENDET HIER. OBJEKTE WERDEN NIE WEITER GEZEICHNET ALS DIESE SICHTWEITE.",
  "OBERGRENZE FUER OBJEKTE (BAEUME, GEBAEUDE, EINHEITEN). JEDES MODELL HAT ZUSAETZLICH EINE EIGENE MAXIMALDISTANZ, DIE MIT DEM LOD-FAKTOR WAECHST - ES GILT DER KLEINERE WERT. FUER MEHR OBJEKTE IN DER FERNE AUCH DEN LOD-FAKTOR ERHOEHEN.",
@@ -1953,7 +1953,7 @@ static const char *const gtip[] = {
 typedef char gtip_count_check[(sizeof(gtip) / sizeof(gtip[0]) == NGSET) ? 1 : -1];
 static const char *const glabel_en[] = {   /* v37: English labels (same order as gset) */
  "QUALITY PRESET", "CUSTOM QUALITY", "GEOMETRY", "EFFECTS", "CLOUDS", "STATIC SHADOWS", "SKY", "DISABLE LOD",
- "BUMP MAPPING", "BUMP DISTANCE", "SHADOW TEXTURE", "SHADOW FILTER", "SHADOW DISTANCE", "STENCIL SHADOWS", "VIEW DISTANCE",
+ "BUMP MAPPING", "BUMP DISTANCE", "SHADOW RESOLUTION", "SHADOW FILTER", "SHADOW DISTANCE", "STENCIL SHADOWS", "VIEW DISTANCE",
  "OBJECT DISTANCE", "LOD FACTOR", "MODELS IN FOG", "MAX. LIGHTS", "ANTI-ALIASING", "Z-BUFFER BITS", "TEXTURE COMPRESS.", "VSYNC",
  "TRIPLE BUFFER", "SKIP GAMEPAD SCAN",
 };
@@ -1968,9 +1968,9 @@ static const char *const gtip_en[] = {
  "LOD = SIMPLIFIED MODELS IN THE DISTANCE. ON = ALWAYS THE FULL MODEL (NICER, MORE LOAD).",
  "RELIEF EFFECT ON SURFACES (SCALES, MASONRY) THROUGH LIGHT AND SHADOW.",
  "BUMP MAPPING IS DRAWN UP TO THIS DISTANCE.",
- "RESOLUTION OF CHARACTER SHADOWS IN PIXELS. HIGHER = SHARPER SHADOWS.",
+ "RESOLUTION OF CHARACTER SHADOWS IN PIXELS. HIGHER = SHARPER SHADOWS. 4096 NEEDS ABOUT 90-180 MB OF MEMORY AND TAKES EFFECT AFTER A RESTART. MORE IS NOT POSSIBLE: THE 32-BIT GAME RUNS OUT OF MEMORY.",
  "SOFTENS SHADOW EDGES (0 OFF, 2 SOFTEST).",
- "UP TO THIS DISTANCE CHARACTER SHADOWS ARE CALCULATED EXACTLY, BEYOND IT SIMPLIFIED.",
+ "UP TO THIS DISTANCE CHARACTER SHADOWS ARE CALCULATED EXACTLY (IN STEPS FULL, HALF, QUARTER RESOLUTION), BEYOND IT SIMPLIFIED. HIGHER = SHARP SHADOWS FURTHER AWAY, COSTS FPS.",
  "DIFFERENT, EXACT SHADOW TECHNIQUE. CAN CAUSE GLITCHES AND FPS DROPS IN THIS GAME - DEFAULT OFF.",
  "MAXIMUM DRAW DISTANCE OF THE TERRAIN. THE FOG ENDS HERE. OBJECTS ARE NEVER DRAWN FURTHER THAN THIS VIEW DISTANCE.",
  "UPPER LIMIT FOR OBJECTS (TREES, BUILDINGS, UNITS). EVERY MODEL ALSO HAS ITS OWN MAXIMUM DISTANCE THAT GROWS WITH THE LOD FACTOR - THE SMALLER VALUE APPLIES. FOR MORE OBJECTS IN THE DISTANCE ALSO RAISE THE LOD FACTOR.",
@@ -2211,6 +2211,19 @@ static void validate_settings(void *d3d)
     if (ms != ms0) { reg_set_int("MultiSampling", ms); wsprintfA(b, "Kantenglaettung %dx nicht unterstuetzt -> %dx", ms0, ms); logw(b);
                      if (!g_valmsg[0]) wsprintfA(g_valmsg, TR("MSAA %dX NICHT MOEGLICH -> %dX", "MSAA %dX NOT SUPPORTED -> %dX"), ms0, ms); }
     wsprintfA(b, "Pruefung: Anzeigeformat %u, Z-Buffer %d (Format %u), MSAA %d", af, z, df, ms); logw(b);
+    {   /* v0.91: shadow TextureSize 8192 fills the 32-bit address space (render targets + LOD chain) -> the cloud
+           CreateVertexBuffer at 0x58E7BD fails and the game crashes at 0x58E7CA. Limit to 4096. */
+        HANDLE k; char buf[32]; DWORD type, sz = sizeof(buf) - 1, dw; int v = 0;
+        if (RegOpenKeyExA((HANDLE)0x80000001, "Software\\Primal\\Dragon\\Graphics\\Shadows", 0, 0x2001F, &k) == 0) {
+            if (RegQueryValueExA(k, "TextureSize", 0, &type, (BYTE *)buf, &sz) == 0) {
+                if (type == 4) { memcpy(&dw, buf, 4); v = (int)dw; } else { buf[sz < sizeof(buf) ? sz : sizeof(buf) - 1] = 0; v = (int)(fixnum(buf) / 1000); }
+                if (v > 4096) { RegSetValueExA(k, "TextureSize", 0, 1, "4096", 5);
+                    wsprintfA(b, "Schatten-Aufloesung %d zu gross (32-Bit-Speicher) -> 4096", v); logw(b);
+                    if (!g_valmsg[0]) wsprintfA(g_valmsg, TR("SCHATTEN %d ZU GROSS -> 4096", "SHADOWS %d TOO LARGE -> 4096"), v); }
+            }
+            RegCloseKey(k);
+        }
+    }
 }
 
 static char g_keyname[24]; static int g_keycap;   /* v0.46: 1 = waiting for a new menu key */
@@ -2394,8 +2407,8 @@ static void ui(int s)
         y += lh + 4 * s;
         wsprintfA(l, TR("STATISTIK (VRAM): %s", "STATISTICS (VRAM): %s"), ON_OFF(g_stat_on));   /* v0.68 */
         if (button(ix, y, iw, bh, l, s)) { g_stat_on = !g_stat_on; save_ini_int("Overlay", "Statistics", g_stat_on); }
-        ROWTIP(y, bh, "ZEIGT GRAFIKSPEICHER (VRAM) DES SPIELS, ARBEITSSPEICHER, GELADENE TEXTUREN UND GEOMETRIE-PUFFER (ANZAHL + MB) SOWIE DRAWS UND DREIECKE JE BILD. BEI OFFENEM MENUE MIT DER MAUS VERSCHIEBBAR.",
-                      "SHOWS VIDEO MEMORY (VRAM) OF THE GAME, RAM, LOADED TEXTURES AND GEOMETRY BUFFERS (COUNT + MB) AND DRAWS AND TRIANGLES PER FRAME. CAN BE DRAGGED WITH THE MOUSE WHILE THIS MENU IS OPEN.");
+        ROWTIP(y, bh, "ZEIGT GRAFIKSPEICHER (VRAM: BELEGT / VON WINDOWS ERLAUBT), ARBEITSSPEICHER, ADRESSRAUM DES 32-BIT-SPIELS (BELEGT / MAXIMAL - IST ER VOLL, STUERZT DAS SPIEL AB), GELADENE TEXTUREN UND GEOMETRIE-PUFFER (ANZAHL + MB) SOWIE DRAWS UND DREIECKE JE BILD. BEI OFFENEM MENUE MIT DER MAUS VERSCHIEBBAR.",
+                      "SHOWS VIDEO MEMORY (VRAM: USED / ALLOWED BY WINDOWS), RAM, ADDRESS SPACE OF THE 32-BIT GAME (USED / MAXIMUM - IF IT IS FULL THE GAME CRASHES), LOADED TEXTURES AND GEOMETRY BUFFERS (COUNT + MB) AND DRAWS AND TRIANGLES PER FRAME. CAN BE DRAGGED WITH THE MOUSE WHILE THIS MENU IS OPEN.");
         y += lh + 4 * s;
         if (g_stat_on) {   /* v0.69 */
             wsprintfA(l, TR("STAT.-POSITION: %s", "STATS POSITION: %s"), g_stat_x >= 0 ? TR("FREI", "FREE") : TR("OBEN LINKS", "TOP LEFT"));
@@ -2709,6 +2722,10 @@ typedef struct { DWORD cb, pf; SIZE_T peakws, ws, qpp, qp, qpnp, qnp, pfu, peakp
 typedef BOOL (WINAPI *PFN_GPMI)(HANDLE, PMC_EX*, DWORD);
 static void *g_dxad[4]; static int g_ndxad, g_dx_init; static PFN_GPMI g_gpmi;
 static DWORD g_sv_used, g_sv_budget, g_sv_shared, g_sv_free, g_sv_ram, g_sv_draw, g_sv_tri, g_sv_t;
+/* v0.92: address space of the 32-bit process (used / maximum) - this, not VRAM, is the limit that crashed with 8192 shadows */
+typedef struct { DWORD len, load; ULONGLONG tphys, aphys, tpage, apage, tvirt, avirt, axvirt; } MEMSTATEX;
+typedef BOOL (WINAPI *PFN_GMSX)(MEMSTATEX*);
+static PFN_GMSX g_gmsx; static DWORD g_sv_va, g_sv_vamax;
 static int g_sv_ok;
 static void dxgi_init(void)
 {
@@ -2716,7 +2733,7 @@ static void dxgi_init(void)
     static const GUID iid_a3 = { 0x645967a4, 0x1392, 0x4310, { 0xa7, 0x98, 0x80, 0x53, 0xce, 0x3e, 0x93, 0xfd } };
     HMODULE m; PFN_DXGICF cf; void *fac = 0, *ad, *a3; UINT i; char b[96];
     g_dx_init = 1;
-    if ((m = GetModuleHandleA("kernel32.dll"))) g_gpmi = (PFN_GPMI)GetProcAddress(m, "K32GetProcessMemoryInfo");
+    if ((m = GetModuleHandleA("kernel32.dll"))) { g_gpmi = (PFN_GPMI)GetProcAddress(m, "K32GetProcessMemoryInfo"); g_gmsx = (PFN_GMSX)GetProcAddress(m, "GlobalMemoryStatusEx"); }
     if (!(m = LoadLibraryA("dxgi.dll")) || !(cf = (PFN_DXGICF)GetProcAddress(m, "CreateDXGIFactory1")) || cf(&iid_f1, &fac) < 0 || !fac) {
         logw("Statistik: DXGI nicht verfuegbar -> nur D3D8-Speicherangabe"); return; }
     for (i = 0; i < 8 && g_ndxad < 4; i++) {
@@ -2746,16 +2763,19 @@ static void stat_tick(void)   /* in Present, before the frame counters are reset
     }
     g_sv_free = g_dev3d ? (DWORD)((PFN_v)VT(g_dev3d)[4])(g_dev3d) >> 20 : 0;   /* GetAvailableTextureMem */
     if (g_gpmi) { PMC_EX pm; memset(&pm, 0, sizeof(pm)); pm.cb = sizeof(pm); if (g_gpmi((HANDLE)-1, &pm, sizeof(pm))) g_sv_ram = pm.priv >> 20; }
+    if (g_gmsx) { MEMSTATEX ms; memset(&ms, 0, sizeof(ms)); ms.len = sizeof(ms);
+        if (g_gmsx(&ms)) { g_sv_vamax = (DWORD)(ms.tvirt >> 20); g_sv_va = (DWORD)((ms.tvirt - ms.avirt) >> 20); } }
 }
 
 static void stat_draw(int s, int y)   /* default top left; draggable with the mouse while the menu is open (ui, g_drag 0x80000) */
 {
-    char l[5][80]; int i, n = 0, w = 0, pad = 3 * s, lh = 9 * s, x = 4 * s, bw, bh;
+    char l[6][80]; int i, n = 0, w = 0, pad = 3 * s, lh = 9 * s, x = 4 * s, bw, bh;
     if (g_ndxad) {
         wsprintfA(l[n++], "VRAM %u / %u MB", g_sv_used, g_sv_budget);
         if (g_sv_shared) wsprintfA(l[n - 1] + slen(l[n - 1]), TR("  + GETEILT %u MB", "  + SHARED %u MB"), g_sv_shared);
     } else wsprintfA(l[n++], TR("VRAM FREI CA. %u MB", "VRAM FREE APPROX. %u MB"), g_sv_free);
     wsprintfA(l[n++], TR("RAM %u MB", "RAM %u MB"), g_sv_ram);
+    if (g_sv_vamax) wsprintfA(l[n++], TR("ADRESSRAUM %u / %u MB", "ADDRESS SPACE %u / %u MB"), g_sv_va, g_sv_vamax);   /* v0.92 */
     wsprintfA(l[n++], TR("TEXTUREN %d  (%u MB)", "TEXTURES %d  (%u MB)"), g_rt_cnt[1], (DWORD)(g_rt_b[1] >> 20));
     wsprintfA(l[n++], TR("PUFFER %d VB / %d IB  (%u MB)", "BUFFERS %d VB / %d IB  (%u MB)"), g_rt_cnt[2], g_rt_cnt[3], (DWORD)((g_rt_b[2] + g_rt_b[3]) >> 20));
     wsprintfA(l[n++], TR("DRAWS %u  DREIECKE %u", "DRAWS %u  TRIANGLES %u"), g_sv_draw, g_sv_tri);
@@ -3018,8 +3038,8 @@ static void shot_label(void)   /* settings at the bottom left (or the dragged po
     wsprintfA(l[n++], "DRAGON GFX V" GFX_VNUM "  %dX%d  %s  FOV %d%%  FPS %d", g_bbw, g_bbh, hud, fov_steps[cfg.fovstep], g_fps10 / 10);
     wsprintfA(l[n++], TR("SICHTWEITE %s  OBJEKTE %s  LOD-FAKTOR %s  GEOMETRIE %s  NEBEL %s", "VIEW DIST %s  OBJECTS %s  LOD FACTOR %s  GEOMETRY %s  FOG %s"),
               gs_val("FarPlane"), gs_val("ObjectsFarPlane"), gs_val("LODMultiplier"), gs_val("GeometryQuality"), g_fog_off ? TR("AUS", "OFF") : TR("AN", "ON"));
-    wsprintfA(l[n++], TR("EFFEKTE %s  WOLKEN %s  STAT. SCHATTEN %s  SCHATTEN-DIST. %s  MSAA %sX", "EFFECTS %s  CLOUDS %s  STATIC SHADOWS %s  SHADOW DIST %s  MSAA %sX"),
-              gs_val("EffectsQuality"), gs_val("CloudsQuality"), gs_val("StaticShadowsQuality"), gs_val("FastShadowDistance"), gs_val("MultiSampling"));
+    wsprintfA(l[n++], TR("EFFEKTE %s  WOLKEN %s  STAT. SCHATTEN %s  SCHATTEN-AUFL. %s  SCHATTEN-DIST. %s  MSAA %sX", "EFFECTS %s  CLOUDS %s  STATIC SHADOWS %s  SHADOW RES %s  SHADOW DIST %s  MSAA %sX"),
+              gs_val("EffectsQuality"), gs_val("CloudsQuality"), gs_val("StaticShadowsQuality"), gs_val("TextureSize"), gs_val("FastShadowDistance"), gs_val("MultiSampling"));   /* v0.89: shadow texture size */
     if (g_cc_on) wsprintfA(l[n++], TR("FARBE: HELLIGKEIT %d  KONTRAST %d%%  WAERME %d  VIGNETTE %d%%", "COLOR: BRIGHTNESS %d  CONTRAST %d%%  WARMTH %d  VIGNETTE %d%%"),
               (g_cc_b - 5) * 10, 50 + g_cc_c * 10, g_cc_w - 5, g_cc_v * 10);
     for (i = 0; i < n; i++) { k = slen(l[i]) * 6 * s; if (k > w) w = k; }

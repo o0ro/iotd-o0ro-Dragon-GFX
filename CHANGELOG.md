@@ -2,6 +2,19 @@
 
 All notable changes to `dragon_gfx.dll`. Versions up to v45 were counted as v1, v2, …; from v0.45 on the version is shown as v0.XX.
 
+## v0.92 – 2026-11-30
+- Statistics: new line **ADDRESS SPACE used / max MB** – the memory limit of the 32-bit game (4096 MB). If it is full the game crashes (e.g. shadow resolution 8192). Tooltip explains VRAM as used / allowed by Windows.
+
+## v0.91 – 2026-11-30
+- Fix: shadow resolution 8192 made the game crash at start. The 32-bit game runs out of address space, a later vertex buffer for the clouds cannot be created and the game does not check that. 8192 is removed; a stored value above 4096 is set back to 4096 at start (note in the graphics menu).
+
+## v0.90 – 2026-11-30
+- Graphics settings: "Shadow texture" renamed to **Shadow resolution**, new values 4096 and 8192 (the game has no upper limit; 8192 needs 350–700 MB video memory, restart needed).
+- Shadow distance: new values 300, 500 and 1000 (sharp character shadows further away, costs FPS; takes effect immediately).
+
+## v0.89 – 2026-11-30
+- Screenshot label: shadow texture resolution added (`SHADOW RES`).
+
 ## v0.88 – 2026-11-30
 - Fix: crash with a high HUD size for the resolution (e.g. 1920x1080 at 350 % = game resolution 548x308). The HUD size is now limited so the game resolution stays at least 640x360; the menu shows the limit (`-> MAX 300%`).
 

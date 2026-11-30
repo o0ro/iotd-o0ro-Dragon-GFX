@@ -26,6 +26,8 @@ All options are set in the in-game menu (**Insert**). Every entry has a help tex
 | FPS limit | Caps the frame rate (off by default) |
 | Graphics settings | Opens the game graphics settings (see below) |
 
+<p align="center"><img src="screenshots/iotd_gfx_menu_main.png" alt="Main menu"></p>
+
 ### Graphics settings
 The game's own graphics options, with more values than the game offers. Most of them take effect **immediately** in game; settings marked with `*` in the menu still need a restart. A hardware check prevents unsupported anti-aliasing or Z-buffer values.
 
@@ -39,13 +41,59 @@ The game's own graphics options, with more values than the game offers. Most of 
 | **LOD factor** | 0.5 – 4 (detail of distant models) |
 | Disable LOD | Always draw the full model |
 | Bump mapping, bump distance | On / off, 20 – 200 |
-| Shadow texture, shadow filter, shadow distance | 128 – 2048, 0–2, 30 – 200 |
+| Shadow resolution, shadow filter, shadow distance | 128 – **4096**, 0–2, 30 – **1000** |
 | Stencil shadows* | On / off |
 | Models in fog | 100 – 500 |
 | Max. lights | 4 – 64 |
 | Anti-aliasing (MSAA) | Off, 2x, 4x, 8x |
 | Z-buffer bits*, texture compression*, VSync*, triple buffer* | |
 | Skip gamepad scan* | Faster start without a gamepad |
+
+<p align="center"><img src="screenshots/iotd_gfx_menu_graphics.png" alt="Graphics settings"></p>
+
+#### Default vs. maximum
+**ALL MAXIMUM** sets every value to the highest supported level, **DEFAULTS** goes back to the game defaults.
+
+| Game defaults | All maximum |
+|---|---|
+| ![](screenshots/iotd_gfx_settings-default.jpg) | ![](screenshots/iotd_gfx_settings-max.jpg) |
+
+#### Shadow resolution
+Resolution of the shadow texture of characters and the dragon. The game has no upper limit; the mod allows up to 4096 (8192 runs the 32-bit game out of address space). Same position:
+
+| Shadow resolution 128 | Shadow resolution 4096 |
+|---|---|
+| ![](screenshots/iotd_gfx_shadow-res-128.jpg) | ![](screenshots/iotd_gfx_shadow-res-4096.jpg) |
+
+<details>
+<summary>All steps: 128 · 256 · 512 · 1024 · 2048 · 4096</summary>
+
+| | |
+|---|---|
+| ![128](screenshots/iotd_gfx_shadow-res-128.jpg) 128 | ![256](screenshots/iotd_gfx_shadow-res-256.jpg) 256 |
+| ![512](screenshots/iotd_gfx_shadow-res-512.jpg) 512 | ![1024](screenshots/iotd_gfx_shadow-res-1024.jpg) 1024 |
+| ![2048](screenshots/iotd_gfx_shadow-res-2048.jpg) 2048 | ![4096](screenshots/iotd_gfx_shadow-res-4096.jpg) 4096 |
+
+</details>
+
+#### Anti-aliasing (MSAA)
+Smooths jagged edges. Zoomed detail (2×) of the same image:
+
+| Off | 2x |
+|---|---|
+| ![](screenshots/iotd_gfx_aa-0_zoom.jpg) | ![](screenshots/iotd_gfx_aa-2_zoom.jpg) |
+| **4x** | **8x** |
+| ![](screenshots/iotd_gfx_aa-4_zoom.jpg) | ![](screenshots/iotd_gfx_aa-8_zoom.jpg) |
+
+<details>
+<summary>Full images: off · 2x · 4x · 8x</summary>
+
+| | |
+|---|---|
+| ![off](screenshots/iotd_gfx_aa-0.jpg) off | ![2x](screenshots/iotd_gfx_aa-2.jpg) 2x |
+| ![4x](screenshots/iotd_gfx_aa-4.jpg) 4x | ![8x](screenshots/iotd_gfx_aa-8.jpg) 8x |
+
+</details>
 
 #### View distance
 The view distance can be raised from 1000 up to 12000. With *terrain to view distance* (on by default) the terrain is drawn up to the full view distance, and the distance fog moves with it.
@@ -92,6 +140,8 @@ Controls up to which distance models are drawn in full detail. Objects are drawn
 | Terrain to view distance | Terrain is drawn up to the full view distance (on by default) |
 | Terrain update | Time budget for the terrain recalculation (target FPS or fixed ms) – prevents stutter |
 
+<p align="center"><img src="screenshots/iotd_gfx_menu_img-view.png" alt="Image and view menu"></p>
+
 | Fog on | Fog off |
 |---|---|
 | ![](screenshots/iotd_gfx_fog_on.jpg) | ![](screenshots/iotd_gfx_fog_off.jpg) |
@@ -103,7 +153,9 @@ Controls up to which distance models are drawn in full detail. Objects are drawn
 | HUD key | Hides the game HUD and target circle (default **Scroll Lock**) |
 | Info bar | FPS and resolution at the top |
 | Frame time graph | Shows frame times as a graph |
-| Statistics | VRAM and RAM use, textures, buffers, draw calls and triangles per frame; position adjustable |
+| Statistics | VRAM use / budget, RAM, address space of the 32-bit game (used / max), textures, buffers, draw calls and triangles per frame; position adjustable |
+
+<p align="center"><img src="screenshots/iotd_gfx_menu_hud-display-combined.png" alt="HUD and displays menu with frame time graph and statistics"><br><sub>Menu with frame time graph and statistics turned on</sub></p>
 
 #### HUD scaling
 The original HUD has a fixed pixel size and gets tiny on high resolutions. The HUD size enlarges it in steps: the game works with a smaller internal resolution (shown in the image label, e.g. 640×360 at 300 %) and the mod scales it to the real screen. The 3D view stays sharp, as the screenshots show. Same position at 1920×1080:
@@ -132,6 +184,8 @@ The original HUD has a fixed pixel size and gets tiny on high resolutions. The H
 | Position 1–3 | Save the camera location and view direction to the INI and load it again, also after a restart – for screenshots from the same spot |
 | Free cam hint | Shows the controls on screen |
 
+<p align="center"><img src="screenshots/iotd_gfx_menu_freecam.png" alt="Free cam menu"></p>
+
 ### 4 · Minimap
 | Option | Description |
 |---|---|
@@ -141,14 +195,20 @@ The original HUD has a fixed pixel size and gets tiny on high resolutions. The H
 | Outline | Shows the flight boundary of the area; rotation and expand adjustable |
 | Unexplored map | Show or hide unexplored parts |
 
+<p align="center"><img src="screenshots/iotd_gfx_menu_minimap.png" alt="Minimap menu" width="600"></p>
+
 ### 5 · Controls
 | Option | Description |
 |---|---|
 | Keep mouse in window | The mouse cannot leave the game window |
 | Menu key | Key for the mod menu (default **Insert**) |
 
+<p align="center"><img src="screenshots/iotd_gfx_menu_controls.png" alt="Controls menu"></p>
+
 ### 6 · Debug
 Log, frame capture, CPU profiles and minimap texture export for troubleshooting. Normally leave everything off.
+
+<p align="center"><img src="screenshots/iotd_gfx_menu_debug.png" alt="Debug menu"></p>
 
 ### 7 · Resolution and window
 | Option | Description |
@@ -156,6 +216,8 @@ Log, frame capture, CPU profiles and minimap texture export for troubleshooting.
 | Resolution | AUTO (desktop) or 1280×720 up to 5120×2160, including 4:3 (1440×1080), ultrawide and 32:9 |
 | Mode | Fullscreen, window or borderless window. If fullscreen fails, the mod switches to a borderless window |
 | Preview | Shows the resulting HUD size; takes effect after a game restart |
+
+<p align="center"><img src="screenshots/iotd_gfx_menu_resolution.png" alt="Resolution and window menu"></p>
 
 #### Aspect ratios
 Same position, FOV 100 %. Thanks to **Hor+** a wider screen shows more to the left and right – nothing is cut off at the top or bottom. The HUD keeps its size and position at the screen edges.
@@ -183,12 +245,24 @@ Any resolution works in window mode, also when it does not match the monitor –
 ### 8 · Color correction
 Brightness, contrast, color warmth and vignette (dark edges). Takes effect immediately, in game only (not in menus). With reset button.
 
+<p align="center"><img src="screenshots/iotd_gfx_menu_colorcor.png" alt="Color correction menu"></p>
+
+| Off | Brightness 50 |
+|---|---|
+| ![](screenshots/iotd_gfx_color_off.jpg) | ![](screenshots/iotd_gfx_color_bright-150.jpg) |
+| **Contrast 150 %** | **Warmth +5** |
+| ![](screenshots/iotd_gfx_color_gamma-150.jpg) | ![](screenshots/iotd_gfx_color_warm-+5.jpg) |
+| **Warmth −5** | **Combined:** contrast 70 %, warmth 5, vignette 100 % |
+| ![](screenshots/iotd_gfx_color_warm--5.jpg) | ![](screenshots/iotd_gfx_color_combinated.jpg) |
+
 ### 9 · Screenshots
 | Option | Description |
 |---|---|
 | Screenshot key | Default **F9**. Saves the game image as PNG to `dragon_gfx-mod/screenshots`; the mod menu and displays are hidden |
 | Settings in image | Writes the main graphics settings and HUD size into the image (off / small / large) – as in the screenshots on this page |
 | Label position | While the menu is open the label is shown and can be dragged with the mouse; click = back to the bottom left |
+
+<p align="center"><img src="screenshots/iotd_gfx_menu_screenshots.png" alt="Screenshots menu with label preview" width="600"></p>
 
 `dragon_gfx-mod/tools/shrink_png.bat` makes the screenshots smaller without any quality loss (double-click, or drag files onto it).
 
