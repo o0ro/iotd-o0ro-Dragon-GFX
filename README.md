@@ -19,7 +19,7 @@ Graphics mod (`dragon_gfx.dll`) with widescreen support, FPS limit and many disp
 1. Extract the release ZIP into the game folder. It contains `dragon_gfx.dll` and the folder `dragon_gfx-mod`.
 2. The mod stores its settings in the folder `dragon_gfx-mod` (`dragon_gfx.ini`, `dragon_gfx.log`).
 3. Run the **o0ro Modpatcher** and enable **Dragon GFX** (it makes the game load `dragon_gfx.dll` instead of `d3d8.dll`).
-4. Optional: `fenstermodus_an.reg` / `fenstermodus_aus.reg` switch the game's window mode on / off (double-click).
+4. Optional: `windowmode_on.reg` / `windowmode_off.reg` switch the game's window mode on / off (double-click).
 5. Optional: a custom d3d8 wrapper can be placed at `dragon_gfx-mod/wrapper/d3d8.dll`.
 
 The Modpatcher makes a backup of `TheIOfTheDragon.exe` before every change.
