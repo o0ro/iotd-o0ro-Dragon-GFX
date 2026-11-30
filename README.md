@@ -24,6 +24,16 @@ Graphics mod (`dragon_gfx.dll`) with widescreen support, FPS limit and many disp
 
 The Modpatcher makes a backup of `TheIOfTheDragon.exe` before every change.
 
+### How it is loaded
+`d3d8.dll` is not removed. `dragon_gfx.dll` works as a proxy and loads the real one itself:
+
+```
+Original:  TheIOfTheDragon.exe -> d3d8.dll
+Modded:    TheIOfTheDragon.exe -> dragon_gfx.dll -> d3d8.dll
+```
+
+The real `d3d8.dll` comes from the Windows system folder, or from `dragon_gfx-mod/wrapper/d3d8.dll` if that file exists.
+
 ## Build
 
 Requires LLVM (clang + lld) and a Bash shell (e.g. Git Bash):
