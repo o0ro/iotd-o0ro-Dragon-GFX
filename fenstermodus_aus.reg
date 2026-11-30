@@ -1,0 +1,5 @@
+Windows Registry Editor Version 5.00
+
+; The I of the Dragon - window mode OFF (fullscreen, original state)
+[HKEY_CURRENT_USER\Software\Primal\Dragon\Graphics]
+"Windowed"=dword:00000000
