@@ -110,6 +110,7 @@ Controls up to which distance models are drawn in full detail. Objects are drawn
 |---|---|
 | Free cam | Free camera on / off, key default **Page Down**. WASD / Q / E and mouse, Shift = faster, mouse wheel = speed. The game receives no input while it is active |
 | Photo mode | Key default **F8**: freezes the camera and hides the HUD and all mod displays for a clean image. The game keeps running |
+| Position 1–3 | Save the camera location and view direction to the INI and load it again, also after a restart – for screenshots from the same spot |
 | Free cam hint | Shows the controls on screen |
 
 ### 4 · Minimap
@@ -133,9 +134,30 @@ Log, frame capture, CPU profiles and minimap texture export for troubleshooting.
 ### 7 · Resolution and window
 | Option | Description |
 |---|---|
-| Resolution | AUTO (desktop) or 1280×720 up to 5120×2160, including ultrawide |
+| Resolution | AUTO (desktop) or 1280×720 up to 5120×2160, including 4:3 (1440×1080), ultrawide and 32:9 |
 | Mode | Fullscreen, window or borderless window. If fullscreen fails, the mod switches to a borderless window |
 | Preview | Shows the resulting HUD size; takes effect after a game restart |
+
+#### Aspect ratios
+Same position, FOV 100 %. Thanks to **Hor+** a wider screen shows more to the left and right – nothing is cut off at the top or bottom. The HUD keeps its size and position at the screen edges.
+
+<p align="center">
+<img src="screenshots/iotd_gfx_res_1440x1080.jpg" width="331" alt="4:3"><br><sub><b>4:3</b> – 1440×1080</sub><br><br>
+<img src="screenshots/iotd_gfx_res_1920x1080.jpg" width="441" alt="16:9"><br><sub><b>16:9</b> – 1920×1080</sub><br><br>
+<img src="screenshots/iotd_gfx_res_3440x1440.jpg" width="592" alt="21:9"><br><sub><b>21:9</b> – 3440×1440</sub><br><br>
+<img src="screenshots/iotd_gfx_res_1920x540.jpg" width="880" alt="32:9"><br><sub><b>32:9</b> – 1920×540 (window)</sub>
+</p>
+
+<details>
+<summary>More resolutions: 1920×810 (21:9) · 2560×1440 (window)</summary>
+
+| 21:9 – 1920×810 | 2560×1440 (window) |
+|---|---|
+| ![](screenshots/iotd_gfx_res_1920x810.jpg) | ![](screenshots/iotd_gfx_res_2560x1440.jpg) |
+
+Any resolution works in window mode, also when it does not match the monitor – e.g. to take ultrawide screenshots on a 16:9 screen. Set it in `dragon_gfx.ini` under `[Display]` (`Width`, `Height`, `WindowMode=1`).
+
+</details>
 
 **Menus in 4:3:** by default the game menus are rendered in a centered 4:3 area with black bars at the sides, separately from the widescreen game view. This keeps menu text, mouse cursor and the 3D menu scene aligned, as the original menus were made for 4:3. The bars can be turned off with `[HUD] MenuBars=0` in `dragon_gfx.ini`.
 
@@ -146,7 +168,8 @@ Brightness, contrast, color warmth and vignette (dark edges). Takes effect immed
 | Option | Description |
 |---|---|
 | Screenshot key | Default **F9**. Saves the game image as PNG to `dragon_gfx-mod/screenshots`; the mod menu and displays are hidden |
-| Settings in image | Writes the main graphics settings into the image (off / small / large) – as in the screenshots on this page |
+| Settings in image | Writes the main graphics settings and HUD size into the image (off / small / large) – as in the screenshots on this page |
+| Label position | While the menu is open the label is shown and can be dragged with the mouse; click = back to the bottom left |
 
 `dragon_gfx-mod/tools/shrink_png.bat` makes the screenshots smaller without any quality loss (double-click, or drag files onto it).
 

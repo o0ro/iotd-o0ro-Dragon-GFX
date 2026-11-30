@@ -2,6 +2,24 @@
 
 All notable changes to `dragon_gfx.dll`. Versions up to v45 were counted as v1, v2, …; from v0.45 on the version is shown as v0.XX.
 
+## v0.87 – 2026-11-30
+- Fix: with HUD size 100 % (and below 720 px height) the game menus were stretched over the full width, because the 4:3 menu area needs the HUD scaling path. That path now also runs at 100 % (factor 1) while the menu bars are on.
+
+## v0.86 – 2026-11-30
+- Screenshot label: shows the HUD size (and the internal HUD resolution when scaled). While the SCREENSHOTS menu is open the label is shown and can be dragged with the mouse; a button puts it back to the bottom left. INI: `[Overlay] ShotLabelX`, `ShotLabelY`.
+
+## v0.85 – 2026-11-30
+- Fix: minimap options did not work at all with HUD size 100 % (always the case below 720 px height, e.g. 1920x540). The minimap code needed the HUD scaling buffers; it now works without them.
+
+## v0.84 – 2026-11-30
+- Fix: minimap options (position, size, outline …) did not work at low game heights such as 1920x540, because the game draws the map smaller there. The detection now scales with the game height.
+
+## v0.83 – 2026-11-30
+- Resolution list: 1440x1080 (4:3), 1920x810 (21:9) and 1920x540 (32:9) added.
+
+## v0.82 – 2026-11-30
+- Free Cam position memory (FREE CAM menu): 3 slots, each stores the camera location and view direction in the INI (`[FreeCam] Pos1..Pos3`). Load jumps there (and turns Free Cam on), also after a game restart – for screenshots with different settings from the same spot.
+
 ## v0.81 – 2026-11-30
 - Screenshots: key F9 (changeable in the new SCREENSHOTS menu) saves the game image as PNG to `dragon_gfx-mod/screenshots`. The mod menu and displays are hidden for it. Optionally the main graphics settings are written small at the bottom left into the image (off / small / large). INI: `[Overlay] ShotKey`, `ShotLabel`.
 

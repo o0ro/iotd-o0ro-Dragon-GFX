@@ -88,7 +88,7 @@ static void scat(char *d, const char *s) { scpy(d + slen(d), s); }
 
 /* --- Paths, log, INI --------------------------------------------------- */
 #define MODDIR "dragon_gfx-mod\\"   /* v45: mod folder in the game directory (formerly grafikmod) */
-#define GFX_VNUM "0.81"   /* shown as v0.XX */
+#define GFX_VNUM "0.87"   /* shown as v0.XX */
 #define GFX_VER "v" GFX_VNUM
 static HMODULE g_self;
 static char g_dir[260], g_ini[300], g_log[300];
@@ -100,12 +100,13 @@ static int g_fog_off, g_fog_sbrec, g_fog_dirty; static DWORD g_fog_req;   /* v0.
 static int g_ftg_on, g_ftg_i, g_hudoff, g_hudkey = 0x91, g_kdh; static float g_ftg[FTG_N]; static char g_hudkeyname[24];
 /* v0.59: Free Cam (taken over from trainer v0.54) */
 static int g_fc, g_fckey = 0x22, g_kdfc, g_fchelp = 1, g_tgtoff = 1, g_land_on = 1, g_stat_on, g_stat_x = -1, g_stat_y = -1, g_stat_box[4], g_sub;   /* v0.69: statistics position (-1 = top left), submenu */
-static char g_fckeyname[24]; static void fc_set(int on);
+static char g_fckeyname[24]; static void fc_set(int on); static int g_fcslot = 1; static int fc_slot_read(int slot, int v[5]); static void fc_slot_save(int slot); static void fc_slot_load(int slot);   /* v0.82 */
 /* v0.79: photo mode (free cam frozen, clean image) and colour correction (slider index 0..10, 5 = neutral) */
 static int g_photo, g_photokey = 0x24 /*Home*/, g_kdph, g_cc_on, g_cc_b = 5, g_cc_c = 5, g_cc_w = 5, g_cc_v; static char g_phkeyname[24];
 #define HUD_HIDDEN (g_hudoff || g_photo)
 /* v0.81: screenshot (g_shot counts down the frames until the capture, label: 0 off, 1 small, 2 large) */
 static int g_shot, g_shotkey = 0x78 /*F9*/, g_kdsh, g_shotlabel = 1; static char g_shkeyname[24];
+static int g_shl_x = -1, g_shl_y = -1, g_shl_box[4];   /* v0.86: label position (-1 = bottom left), last drawn box */
 
 static LONGLONG g_t0, g_tf;   /* time base for log timestamps */
 static void logw(const char *msg)
@@ -131,7 +132,7 @@ static struct { int visible, key, mousekey, x, y, scale, step, mspeed;
                 int res_on, res_w, res_h, borderless, horplus, fovstep, hudstep, capkey, uipct, menubars, info, mcatch, mode; } cfg;
 static int g_scale_on;            /* virtual resolution active */
 /* v0.70: resolution list (index 0 = AUTO/desktop) and window mode (0 fullscreen, 1 window, 2 borderless); selection takes effect after restart */
-static const short res_list[][2] = { {0, 0}, {1280, 720}, {1366, 768}, {1600, 900}, {1920, 1080}, {1920, 1200}, {2560, 1080},
+static const short res_list[][2] = /* v0.83: + 1440x1080, 1920x810, 1920x540 */ { {0, 0}, {1280, 720}, {1366, 768}, {1440, 1080}, {1600, 900}, {1920, 540}, {1920, 810}, {1920, 1080}, {1920, 1200}, {2560, 1080},
     {2560, 1440}, {2560, 1600}, {3440, 1440}, {3840, 1600}, {3840, 2160}, {5120, 1440}, {5120, 2160} };
 #define NRES ((int)(sizeof(res_list) / sizeof(res_list[0])))
 static int g_res_sel, g_res_start, g_res_cw, g_res_ch, g_mode_sel, g_fs_rate = -1, g_fs_force_win, g_mode_start;   /* g_res_cw/ch: custom INI resolution (not in the list) */
@@ -260,6 +261,7 @@ static void init_paths(void)
     g_photokey  = GetPrivateProfileIntA("Overlay", "PhotoKey", 0x77 /*F8*/, g_ini);   /* v0.79, v0.80: default F8 */
     g_shotkey   = GetPrivateProfileIntA("Overlay", "ShotKey", 0x78 /*F9*/, g_ini);    /* v0.81 */
     g_shotlabel = GetPrivateProfileIntA("Overlay", "ShotLabel", 1, g_ini); if (g_shotlabel < 0 || g_shotlabel > 2) g_shotlabel = 1;
+    g_shl_x = (int)GetPrivateProfileIntA("Overlay", "ShotLabelX", -1, g_ini); g_shl_y = (int)GetPrivateProfileIntA("Overlay", "ShotLabelY", -1, g_ini);   /* v0.86 */
     {   int v; g_cc_on = GetPrivateProfileIntA("Color", "Enabled", 0, g_ini) ? 1 : 0;
         v = (int)GetPrivateProfileIntA("Color", "Brightness", 0, g_ini); g_cc_b = (v + 50) / 10;    /* -50..50 % */
         v = (int)GetPrivateProfileIntA("Color", "Contrast", 100, g_ini); g_cc_c = (v - 50) / 10;    /* 50..150 % */
@@ -317,6 +319,7 @@ static void init_paths(void)
     if (cfg.uipct < 100) cfg.uipct = 100;
     g_gw = cfg.res_w * 100 / cfg.uipct; g_gh = cfg.res_h * 100 / cfg.uipct;
     g_scale_on = cfg.res_on && cfg.uipct > 100;   /* v0.70: in all window modes (fullscreen via the reported virtual mode) */
+    if (cfg.res_on && cfg.horplus && cfg.menubars) g_scale_on = 1;   /* v0.87: HUD 100 % too (factor 1), the 4:3 menu stage needs this pipeline */
     if (!g_scale_on) { g_gw = cfg.res_w; g_gh = cfg.res_h; }
     g_sx = (float)cfg.res_w / g_gw; g_sy = (float)cfg.res_h / g_gh;
     {   /* v29 Minimap */
@@ -1087,7 +1090,7 @@ static VBS *vbs_get(void *vb, int create)
                         e = &g_vbs[g_nvbs++]; e->sh = 0; e->cap = 0; e->twin = 0; e->size = 0; } }
     if (e->twin && (e->size != d[4] || e->fvf != d[5])) twin_release(e);
     if (!e->sh || e->cap < d[4]) { e->sh = VirtualAlloc(0, d[4], 0x3000, 0x04); e->cap = d[4]; if (e->sh) memset(e->sh, 0, d[4]); }
-    if (!e->twin && g_dev3d && o_CVB) { HRESULT h = o_CVB(g_dev3d, d[4], d[2], d[5], d[3], &e->twin);
+    if (!e->twin && g_scale_on && g_dev3d && o_CVB) { HRESULT h   /* v0.85: no twin without HUD scaling (shadow only) */ = o_CVB(g_dev3d, d[4], d[2], d[5], d[3], &e->twin);
         if (h < 0) { char b[96]; e->twin = 0; wsprintfA(b, "FEHLER: Zwilling-VB hr=0x%08X size=%u fvf=0x%X pool=%u", h, d[4], d[5], d[3]); logw(b); } }
     e->vb = vb; e->size = d[4]; e->fvf = d[5]; e->stride = fvf_stride(d[5]); e->pend = 0;
     return e;
@@ -1122,11 +1125,14 @@ static void twin_refill(VBS *e)       /* rescale the twin completely from the sh
     }
     e->stg = g_st_key;
 }
+/* v0.85: the minimap code reads HUD vertices from the shadow buffer. Without HUD scaling (HUD 100 %, e.g. heights below
+   720) there is no twin, so the shadow buffer is then kept only while a minimap option needs it. */
+#define MM_WANT() (!g_mm_on || g_mm_frame || g_mm_kontur || g_mm_maske || g_mm_corner || g_mm_x >= 0 || g_mm_bg || g_mm_dumped != 3)
 static HRESULT WINAPI hk_VBLock(void *vb, UINT off, UINT len, BYTE **pp, DWORD fl)
 {
     VBS *e;
     g_st_lock++; g_st_lockb += len;
-    if (!g_scale_on || !(e = vbs_get(vb, 1)) || !e->sh || !e->twin) return o_VBLock(vb, off, len, pp, fl);
+    if (!(g_scale_on || MM_WANT()) || !(e = vbs_get(vb, 1)) || !e->sh || (g_scale_on && !e->twin)) return o_VBLock(vb, off, len, pp, fl);
     if (!len || off + len > e->size) len = e->size - off;
     e->off = off; e->len = len; e->fl = fl; e->pend = 1;
     *pp = e->sh + off;
@@ -1399,7 +1405,10 @@ static int mm_draw(void *d, DWORD pt, UINT mi, UINT nv, UINT si, UINT pc, HRESUL
     for (i = 0; i < nv; i++) { const float *q = (const float *)(e->sh + a + i * st);
         if (q[0] < bx[0]) bx[0] = q[0]; if (q[0] > bx[2]) bx[2] = q[0]; if (q[1] < bx[1]) bx[1] = q[1]; if (q[1] > bx[3]) bx[3] = q[1]; }
     w = bx[2] - bx[0]; h = bx[3] - bx[1];
-    if (!g_mm_act && nv == 4 && w - h < 2 && h - w < 2 && w >= 150 && w <= 400 && bx[0] > g_gw * 0.5f) {
+    /* v0.84: size limits follow the game height (the game draws the map smaller below 720 px, e.g. 1920x540);
+       a small aspect tolerance instead of a fixed 2 px. Rejected large quads on the right are logged once for analysis. */
+    { float lo = g_gh < 720 ? 150.0f * g_gh / 720 - 8 : 150.0f, hi = g_gh > 720 ? 400.0f * g_gh / 720 : 400.0f, tol = w * 0.03f + 2;
+    if (!g_mm_act && nv == 4 && w - h < tol && h - w < tol && w >= lo && w <= hi && bx[0] > g_gw * 0.5f) {
         float tx = bx[0], ty = bx[1];
         g_mm_act = 1; g_mm_seen = 1; g_mm_q = 0; memcpy(g_mm_box, bx, 16);
         if (g_mm_x >= 0 && g_mm_y >= 0) { tx = (float)g_mm_x; ty = (float)g_mm_y; }
@@ -1417,7 +1426,9 @@ static int mm_draw(void *d, DWORD pt, UINT mi, UINT nv, UINT si, UINT pc, HRESUL
             g_mm_act = 0;
         }
         else g_mm_q++;
-    }
+    } else if (!g_mm_seen && nv == 4 && w >= 60 && h >= 60 && bx[0] > g_gw * 0.5f) {
+        static int ln; if (ln < 10) { char b[112]; ln++; wsprintfA(b, "MM: Kandidat %dx%d bei %d,%d abgelehnt (Spiel %dx%d)", (int)w, (int)h, (int)bx[0], (int)bx[1], g_gw, g_gh); logw(b); }
+    } }
     if (!g_mm_act) return 0;
     if (!g_mm_on) { *hr = 0; return 1; }   /* v38: minimap off -> draw nothing */
     {   /* map quads (same box): index 0/1 */
@@ -1602,7 +1613,7 @@ static HRESULT WINAPI hk_DIP(void *d, DWORD pt, UINT mi, UINT nv, UINT si, UINT 
         if (IS_RHW() && !t) { char b[96]; VBS *e = g_ss_vb ? vbs_get(g_ss_vb, 0) : 0;
             wsprintfA(b, "  -> ohne Zwilling: rt_bb=%d vb=%08X eintrag=%d", g_rt_bb, (DWORD)g_ss_vb, e != 0); capw(b); }
     }
-    if (t && !g_in_overlay && (!g_mm_on || g_mm_frame || g_mm_kontur || g_mm_maske || g_mm_corner || g_mm_x >= 0 || g_mm_bg || g_mm_dumped != 3)) { HRESULT r2; if (mm_draw(d, pt, mi, nv, si, pc, &r2)) return r2; }
+    if ((t || (!g_scale_on && g_rt_bb && IS_RHW() && g_ss_vb)) && !g_in_overlay && MM_WANT()) { HRESULT r2; if (mm_draw(d, pt, mi, nv, si, pc, &r2)) return r2; }   /* v0.85: also without HUD scaling */
     if (!t) return o_DIP(d, pt, mi, nv, si, pc);
     o_SSS(d, 0, t, g_ss_stride); hr = o_DIP(d, pt, mi, nv, si, pc); o_SSS(d, 0, g_ss_vb, g_ss_stride);
     return hr;
@@ -2410,7 +2421,24 @@ static void ui(int s)
         if (button(ix, y, iw, bh, l, s)) g_keycap = g_keycap == 4 ? 0 : 4;
         ROWTIP(y, bh, "IN DER FREE CAM: DIESE TASTE FRIERT DIE KAMERA EIN (MAUS UND TASTATUR BEWEGEN NICHTS MEHR) UND BLENDET SPIEL-HUD, INFOLEISTE, GRAPH, STATISTIK UND MINIMAP-RAHMEN AUS - FUER SAUBERE SCREENSHOTS. NOCHMAL DRUECKEN = WEITER BEWEGEN. DAS SPIEL SELBST LAEUFT WEITER. KLICK = ANDERE TASTE WAEHLEN (STD. F8).",
                       "IN FREE CAM: THIS KEY FREEZES THE CAMERA (MOUSE AND KEYBOARD NO LONGER MOVE IT) AND HIDES THE GAME HUD, INFO BAR, GRAPH, STATISTICS AND MINIMAP FRAME - FOR CLEAN SCREENSHOTS. PRESS AGAIN = MOVE ON. THE GAME ITSELF KEEPS RUNNING. CLICK = CHOOSE ANOTHER KEY (DEFAULT F8).");
-        y += lh + 4 * s;   /* v0.62: controls hint can be switched off */
+        y += lh + 4 * s;   /* v0.82: position memory (3 slots in the INI) */
+        { int pv[5], full = fc_slot_read(g_fcslot, pv);
+          wsprintfA(l, TR("POSITION: %d %s", "POSITION: %d %s"), g_fcslot, full ? TR("(BELEGT)", "(SAVED)") : TR("(LEER)", "(EMPTY)"));
+          if (button(ix, y, iw, bh, l, s)) g_fcslot = g_fcslot % 3 + 1;
+          ROWTIP(y, bh, "SPEICHERPLATZ 1-3 FUER EINE KAMERAPOSITION (KLICK = NAECHSTER). DIE POSITIONEN STEHEN IN DER INI UND BLEIBEN NACH EINEM NEUSTART ERHALTEN - Z.B. FUER SCREENSHOTS MIT VERSCHIEDENEN EINSTELLUNGEN VON DERSELBEN STELLE.",
+                        "SLOT 1-3 FOR A CAMERA POSITION (CLICK = NEXT). POSITIONS ARE STORED IN THE INI AND KEPT AFTER A RESTART - E.G. FOR SCREENSHOTS WITH DIFFERENT SETTINGS FROM THE SAME SPOT.");
+          y += lh + 4 * s;
+          wsprintfA(l, TR("POSITION %d SPEICHERN", "SAVE POSITION %d"), g_fcslot);
+          if (button(ix, y, iw, bh, l, s)) fc_slot_save(g_fcslot);
+          ROWTIP(y, bh, "SPEICHERT ORT UND BLICKRICHTUNG DER FREE CAM IN DIESEN PLATZ (UEBERSCHREIBT IHN). NUR BEI EINGESCHALTETER FREE CAM.",
+                        "SAVES THE FREE CAM LOCATION AND VIEW DIRECTION TO THIS SLOT (OVERWRITES IT). ONLY WITH FREE CAM ON.");
+          y += lh + 4 * s;
+          wsprintfA(l, TR("POSITION %d LADEN", "LOAD POSITION %d"), g_fcslot);
+          if (button(ix, y, iw, bh, l, s)) fc_slot_load(g_fcslot);
+          ROWTIP(y, bh, "SPRINGT MIT DER FREE CAM AN DIE GESPEICHERTE STELLE (SCHALTET DIE FREE CAM BEI BEDARF EIN). GILT FUER DIE KARTE, AUF DER GESPEICHERT WURDE.",
+                        "MOVES THE FREE CAM TO THE SAVED SPOT (TURNS FREE CAM ON IF NEEDED). MEANT FOR THE MAP IT WAS SAVED ON.");
+          y += lh + 4 * s; }
+        /* v0.62: controls hint can be switched off */
         wsprintfA(l, TR("FREE CAM HINWEIS: %s", "FREE CAM HINT: %s"), ON_OFF(g_fchelp));
         if (button(ix, y, iw, bh, l, s)) { g_fchelp = !g_fchelp; save_ini_int("Overlay", "FreeCamHint", g_fchelp); }
         ROWTIP(y, bh, "ZEIGT BEIM EINSCHALTEN DER FREE CAM OBEN KURZ DIE STEUERUNG AN.",
@@ -2461,6 +2489,11 @@ static void ui(int s)
         if (button(ix, y, iw, bh, l, s)) { g_shotlabel = (g_shotlabel + 1) % 3; save_ini_int("Overlay", "ShotLabel", g_shotlabel); }
         ROWTIP(y, bh, "SCHREIBT UNTEN LINKS DIE WICHTIGSTEN GRAFIK-EINSTELLUNGEN INS BILD (SICHTWEITEN, LOD, NEBEL, SCHATTEN, MSAA, FARBKORREKTUR). KLICK = AUS / KLEIN / GROSS.",
                       "WRITES THE MAIN GRAPHICS SETTINGS AT THE BOTTOM LEFT INTO THE IMAGE (VIEW DISTANCES, LOD, FOG, SHADOWS, MSAA, COLOR CORRECTION). CLICK = OFF / SMALL / LARGE.");
+        y += lh + 4 * s;   /* v0.86: label position */
+        wsprintfA(l, TR("INFOFELD: %s", "LABEL POSITION: %s"), g_shl_x >= 0 ? TR("FREI", "FREE") : TR("UNTEN LINKS", "BOTTOM LEFT"));
+        if (button(ix, y, iw, bh, l, s) && g_shl_x >= 0) { g_shl_x = g_shl_y = -1; save_ini_int("Overlay", "ShotLabelX", -1); save_ini_int("Overlay", "ShotLabelY", -1); }
+        ROWTIP(y, bh, "SOLANGE DIESES MENUE OFFEN IST, WIRD DAS INFOFELD ANGEZEIGT UND LAESST SICH MIT DER MAUS VERSCHIEBEN. KLICK = ZURUECK NACH UNTEN LINKS.",
+                      "WHILE THIS MENU IS OPEN THE LABEL IS SHOWN AND CAN BE DRAGGED WITH THE MOUSE. CLICK = BACK TO THE BOTTOM LEFT.");
         y += lh + 4 * s;
         text(ix, y, TR("DATEIEN: DRAGON_GFX-MOD/SCREENSHOTS", "FILES: DRAGON_GFX-MOD/SCREENSHOTS"), 0xFF909090);
         y += lh + 4 * s;
@@ -2620,6 +2653,13 @@ static void ui(int s)
             if (g_drag == 0x80000) { g_stat_x = g_cx - sdx; g_stat_y = g_cy - sdy; if (g_stat_x < 0) g_stat_x = 0; if (g_stat_y < 0) g_stat_y = 0; }
             if (g_mousemode && !g_drag && !inpanel && over) tip = TR("STATISTIK: MIT GEDRUECKTER MAUSTASTE VERSCHIEBEN.", "STATISTICS: HOLD THE MOUSE BUTTON TO DRAG.");
         }
+        if (g_sub == 9 && g_shotlabel && g_shl_box[2]) {   /* v0.86: drag the screenshot label (preview) */
+            static int ldx, ldy;
+            int over = g_cx >= g_shl_box[0] && g_cx < g_shl_box[0] + g_shl_box[2] && g_cy >= g_shl_box[1] && g_cy < g_shl_box[1] + g_shl_box[3];
+            if (g_mousemode && g_btn && !g_drag && !g_block && !inpanel && over) { g_drag = 0x2000000; ldx = g_cx - g_shl_box[0]; ldy = g_cy - g_shl_box[1]; }
+            if (g_drag == 0x2000000) { g_shl_x = g_cx - ldx; g_shl_y = g_cy - ldy; if (g_shl_x < 0) g_shl_x = 0; if (g_shl_y < 0) g_shl_y = 0; }
+            if (g_mousemode && !g_drag && !inpanel && over) tip = TR("INFOFELD: MIT GEDRUECKTER MAUSTASTE VERSCHIEBEN.", "INFO LABEL: HOLD THE MOUSE BUTTON TO DRAG.");
+        }
     }
     lasth = y - 2 * s + pad - y0;
 
@@ -2639,6 +2679,7 @@ static void ui(int s)
         if (g_drag == 8) { cfg.x = x0; cfg.y = y0; save_ini_int("Overlay", "X", x0); save_ini_int("Overlay", "Y", y0); }
         if (g_drag == 16) { save_ini_int("Minimap", "X", g_mm_x); save_ini_int("Minimap", "Y", g_mm_y); }
         if (g_drag == 0x80000) { g_stat_x = g_stat_box[0]; g_stat_y = g_stat_box[1]; save_ini_int("Overlay", "StatisticsX", g_stat_x); save_ini_int("Overlay", "StatisticsY", g_stat_y); }   /* v0.69 */
+        if (g_drag == 0x2000000) { g_shl_x = g_shl_box[0]; g_shl_y = g_shl_box[1]; save_ini_int("Overlay", "ShotLabelX", g_shl_x); save_ini_int("Overlay", "ShotLabelY", g_shl_y); }   /* v0.86 */
         g_save = 0; g_drag = 0;
     }
     g_block = 0;
@@ -2829,6 +2870,46 @@ static void fc_set(int on)
         g_fc = 0; g_fccam = 0; g_fchud = 0; g_photo = 0; logw("Free Cam aus");
     }
 }
+/* v0.82: position memory. [FreeCam] Pos1..Pos3 = "x y z yaw pitch" as integers (pos * 100, angles * 100000),
+   so the same view can be restored after a game restart (screenshot comparisons). */
+
+static const char *fc_num(const char *p, int *v)
+{
+    int neg = 0, n = 0, any = 0;
+    while (*p == ' ') p++;
+    if (*p == '-') { neg = 1; p++; }
+    while (*p >= '0' && *p <= '9') { n = n * 10 + (*p++ - '0'); any = 1; }
+    *v = neg ? -n : n;
+    return any ? p : 0;
+}
+static int fc_slot_read(int slot, int v[5])
+{
+    char key[8], buf[96]; const char *p = buf; int i;
+    wsprintfA(key, "Pos%d", slot);
+    GetPrivateProfileStringA("FreeCam", key, "", buf, sizeof(buf), g_ini);
+    for (i = 0; i < 5; i++) if (!(p = fc_num(p, &v[i]))) return 0;
+    return 1;
+}
+static void fc_slot_save(int slot)
+{
+    char key[8], buf[96];
+    if (!g_fc) { g_fcmsg = TR("ERST FREE CAM EINSCHALTEN", "TURN ON FREE CAM FIRST"); g_fcmsgt = 180; return; }
+    wsprintfA(key, "Pos%d", slot);
+    wsprintfA(buf, "%d %d %d %d %d", (int)(g_fcp[0] * 100.0f), (int)(g_fcp[1] * 100.0f), (int)(g_fcp[2] * 100.0f),
+              (int)(g_fcyaw * 100000.0f), (int)(g_fcpit * 100000.0f));
+    WritePrivateProfileStringA("FreeCam", key, buf, g_ini);
+    g_fcmsg = TR("POSITION GESPEICHERT", "POSITION SAVED"); g_fcmsgt = 120; logw("Free Cam Position gespeichert");
+}
+static void fc_slot_load(int slot)
+{
+    int v[5], i;
+    if (!fc_slot_read(slot, v)) { g_fcmsg = TR("POSITION IST LEER", "POSITION IS EMPTY"); g_fcmsgt = 120; return; }
+    if (!g_fc) fc_set(1);   /* turns Free Cam on (in game only) */
+    if (!g_fc) return;
+    for (i = 0; i < 3; i++) g_fcp[i] = (float)v[i] / 100.0f;
+    g_fcyaw = (float)v[3] / 100000.0f; g_fcpit = (float)v[4] / 100000.0f;
+    g_fchud = 0; g_fcmsg = TR("POSITION GELADEN", "POSITION LOADED"); g_fcmsgt = 120;
+}
 static int fc_k(int vk) { return (GetAsyncKeyState(vk) & 0x8000) != 0; }
 static void fc_tick(void)
 {
@@ -2921,10 +3002,11 @@ static const char *gs_val(const char *name)   /* current value of a graphics set
     for (i = 0; i < NGSET; i++) if (seq(gset[i].name, name)) return g_gcur[i] < 0 ? "STD" : gset[i].opt[(int)g_gcur[i]];
     return "?";
 }
-static void shot_label(void)   /* settings at the bottom left, drawn into the image */
+static void shot_label(void)   /* settings at the bottom left (or the dragged position), drawn into the image */
 {
-    char l[4][128]; int n = 0, i, s = (g_bbh >= 1000 ? 2 : 1) * g_shotlabel, lh = 9 * s, w = 0, x0 = 4 * s, y0, k;
-    wsprintfA(l[n++], "DRAGON GFX V" GFX_VNUM "  %dX%d  FOV %d%%  FPS %d", g_bbw, g_bbh, fov_steps[cfg.fovstep], g_fps10 / 10);
+    char l[4][128], hud[32]; int n = 0, i, s = (g_bbh >= 1000 ? 2 : 1) * g_shotlabel, lh = 9 * s, w = 0, x0 = 4 * s, y0, k, bw, bh;
+    if (g_scale_on && (g_gw != g_bbw || g_gh != g_bbh)) wsprintfA(hud, "HUD %d%% (%dX%d)", cfg.uipct, g_gw, g_gh); else wsprintfA(hud, "HUD 100%%");   /* v0.86 */
+    wsprintfA(l[n++], "DRAGON GFX V" GFX_VNUM "  %dX%d  %s  FOV %d%%  FPS %d", g_bbw, g_bbh, hud, fov_steps[cfg.fovstep], g_fps10 / 10);
     wsprintfA(l[n++], TR("SICHTWEITE %s  OBJEKTE %s  LOD-FAKTOR %s  GEOMETRIE %s  NEBEL %s", "VIEW DIST %s  OBJECTS %s  LOD FACTOR %s  GEOMETRY %s  FOG %s"),
               gs_val("FarPlane"), gs_val("ObjectsFarPlane"), gs_val("LODMultiplier"), gs_val("GeometryQuality"), g_fog_off ? TR("AUS", "OFF") : TR("AN", "ON"));
     wsprintfA(l[n++], TR("EFFEKTE %s  WOLKEN %s  STAT. SCHATTEN %s  SCHATTEN-DIST. %s  MSAA %sX", "EFFECTS %s  CLOUDS %s  STATIC SHADOWS %s  SHADOW DIST %s  MSAA %sX"),
@@ -2933,6 +3015,13 @@ static void shot_label(void)   /* settings at the bottom left, drawn into the im
               (g_cc_b - 5) * 10, 50 + g_cc_c * 10, g_cc_w - 5, g_cc_v * 10);
     for (i = 0; i < n; i++) { k = slen(l[i]) * 6 * s; if (k > w) w = k; }
     y0 = g_bbh - n * lh - 6 * s;
+    bw = w + 6 * s; bh = n * lh + 4 * s;
+    if (g_shl_x >= 0 && g_shl_y >= 0) {   /* v0.86: dragged position = top left of the box, kept on screen */
+        x0 = g_shl_x + 3 * s; y0 = g_shl_y + 3 * s;
+        if (x0 - 3 * s + bw > g_bbw) x0 = g_bbw - bw + 3 * s; if (y0 - 3 * s + bh > g_bbh) y0 = g_bbh - bh + 3 * s;
+        if (x0 < 3 * s) x0 = 3 * s; if (y0 < 3 * s) y0 = 3 * s;
+    }
+    g_shl_box[0] = x0 - 3 * s; g_shl_box[1] = y0 - 3 * s; g_shl_box[2] = bw; g_shl_box[3] = bh;
     { int so = g_s; g_s = s;
       rect((float)(x0 - 3 * s), (float)(y0 - 3 * s), (float)(w + 6 * s), (float)(n * lh + 4 * s), 0x90000000);
       for (i = 0; i < n; i++) text(x0, y0 + i * lh, l[i], 0xFFF0F0F0);
@@ -3044,6 +3133,7 @@ static void draw_overlay(void *dev)
     else {   int hide = HUD_HIDDEN && g_menu_a < 0.5f;   /* v0.48: HUD off -> info bar/graph hidden too (menu stays); v0.79: photo mode too */
         if (g_ftg_on && (!hide || cfg.visible)) ftg_draw(g_s, !cfg.visible && cfg.info ? 15 * g_s : 2 * g_s);
         if (g_stat_on && (!hide || cfg.visible)) stat_draw(g_s, 4 * g_s);   /* v0.68 */
+        if (cfg.visible && g_sub == 9 && g_shotlabel) shot_label();   /* v0.86: preview while the SCREENSHOTS menu is open (draggable) */
         if (cfg.visible) ui(g_s);
         else { if (cfg.info && !hide) info_bar(g_s); fc_hud(g_s); }   /* v0.59 */
     }
@@ -3299,6 +3389,7 @@ static void fs_mode_setup(void *d3d)
         wsprintfA(b, "Vollbild: %dx%d vom Monitor nicht unterstuetzt -> randloses Fenster", cfg.res_w, cfg.res_h); logw(b);
         g_fs_force_win = 1; cfg.mode = 2; cfg.borderless = 1; set_game_registry(); return;
     }
+    if (g_gw == cfg.res_w && g_gh == cfg.res_h) return;   /* v0.87: HUD 100 % -> the game resolution is a real mode, no extra mode */
     if ((o = hook_slot(VT(d3d), 6, (void *)hk_GAMC))) o_GAMC = (PFN_GAMC)o;
     if ((o = hook_slot(VT(d3d), 7, (void *)hk_EAM))) o_EAM = (PFN_EAM)o;
     g_fake_mode = o_GAMC && o_EAM;
