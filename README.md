@@ -17,7 +17,7 @@ Graphics mod (`dragon_gfx.dll`) with widescreen support, FPS limit and many disp
 - **[o0ro Modpatcher](https://github.com/o0ro/The-I-of-the-Dragon---o0ro-Modpatcher) – required for installation.** It patches the game EXE so the mod is loaded.
 
 ### Menus in 4:3
-By default the game menus (main menu, save/load, options, ...) are rendered in a centered 4:3 area with black bars at the sides, separately from the widescreen game view. This keeps the menu text, the mouse cursor and the 3D menu scene aligned, as the original menus were made for 4:3. The bars can be turned off with `[HUD] MenuBars=0` in `dragon_gfx.ini`.
+By default the game menus are rendered in a centered 4:3 area with black bars at the sides, separately from the widescreen game view. This keeps the menu text, the mouse cursor and the 3D menu scene aligned, as the original menus were made for 4:3. The bars can be turned off with `[HUD] MenuBars=0` in `dragon_gfx.ini`.
 
 ## Installation
 1. Extract the release ZIP into the game folder. It contains `dragon_gfx.dll` and the folder `dragon_gfx-mod`.
