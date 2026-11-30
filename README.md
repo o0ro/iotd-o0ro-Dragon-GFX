@@ -11,7 +11,7 @@ Graphics mod (`dragon_gfx.dll`) for **The I of the Dragon**: widescreen, higher 
   - [Graphics settings](#graphics-settings) – [Default vs. maximum](#default-vs-maximum) · [Shadow resolution](#shadow-resolution) · [Anti-aliasing](#anti-aliasing-msaa) · [View distance](#view-distance) · [LOD factor](#lod-factor)
   - [1 · Image and view](#1--image-and-view)
   - [2 · HUD and displays](#2--hud-and-displays) – [HUD scaling](#hud-scaling)
-  - [3 · Free cam](#3--free-cam)
+  - [3 · Free cam](#3--free-cam) – video
   - [4 · Minimap](#4--minimap)
   - [5 · Controls](#5--controls)
   - [6 · Debug](#6--debug)
@@ -202,6 +202,10 @@ The original HUD has a fixed pixel size and gets tiny on high resolutions. The H
 | Free cam hint | Shows the controls on screen |
 
 <p align="center"><img src="screenshots/iotd_gfx_menu_freecam.png" alt="Free cam menu"></p>
+
+**Video:** free cam demo on YouTube
+
+<p align="center"><a href="https://www.youtube.com/watch?v=YYmgNSZs93c"><img src="https://img.youtube.com/vi/YYmgNSZs93c/maxresdefault.jpg" width="640" alt="Free cam demo (YouTube)"></a><br><sub>▶ Click to watch on YouTube</sub></p>
 
 ### 4 · Minimap
 | Option | Description |
