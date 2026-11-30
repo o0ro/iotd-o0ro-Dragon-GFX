@@ -1,32 +1,165 @@
 # Dragon GFX – Graphics mod for The I of the Dragon
 
-Graphics mod (`dragon_gfx.dll`) with widescreen support, FPS limit and many display options. Press **Insert** to open the menu (key can be changed).
+Graphics mod (`dragon_gfx.dll`) for **The I of the Dragon**: widescreen, higher view distance, FPS limit, free camera, color correction, screenshots and many more display options. Press **Insert** in game to open the mod menu (key can be changed).
 
-## Features
-- Widescreen with Hor+ FOV and FOV slider for the game itself
-- Game menus rendered in 4:3 by default, independent of the widescreen game view (see below)
-- Resolution, fullscreen / window / borderless window, HUD scaling up to 400 %
-- FPS counter, FPS limit, frametime graph, statistics (VRAM, RAM, draw calls)
-- View distance up to 12000, terrain up to view distance, fog off
-- Hide the HUD with a key, free camera
-- Minimap (position, size, outline, coordinates)
-- English / German
+![View distance 12000](screenshots/iotd_gfx_view-dist_dist-12000.jpg)
 
 ## Requirements
 - **The I of the Dragon – English Steam version.** Other versions are not supported.
 - **[o0ro Modpatcher](https://github.com/o0ro/The-I-of-the-Dragon---o0ro-Modpatcher) – required for installation.** It patches the game EXE so the mod is loaded.
 
-### Menus in 4:3
-By default the game menus are rendered in a centered 4:3 area with black bars at the sides, separately from the widescreen game view. This keeps the menu text, the mouse cursor and the 3D menu scene aligned, as the original menus were made for 4:3. The bars can be turned off with `[HUD] MenuBars=0` in `dragon_gfx.ini`.
-
 ## Installation
 1. Extract the release ZIP into the game folder. It contains `dragon_gfx.dll` and the folder `dragon_gfx-mod`.
-2. The mod stores its settings in the folder `dragon_gfx-mod` (`dragon_gfx.ini`, `dragon_gfx.log`).
-3. Run the **o0ro Modpatcher** and enable **Dragon GFX** (it makes the game load `dragon_gfx.dll` instead of `d3d8.dll`).
-4. Optional: `windowmode_on.reg` / `windowmode_off.reg` switch the game's window mode on / off (double-click).
-5. Optional: a custom d3d8 wrapper can be placed at `dragon_gfx-mod/wrapper/d3d8.dll`.
+2. Run the **o0ro Modpatcher** and enable **Dragon GFX** (it makes the game load `dragon_gfx.dll` instead of `d3d8.dll`).
+3. Start the game and press **Insert**. All settings are saved in `dragon_gfx-mod/dragon_gfx.ini`.
 
 The Modpatcher makes a backup of `TheIOfTheDragon.exe` before every change.
+
+## Options
+
+All options are set in the in-game menu (**Insert**). Every entry has a help text (tooltip). Menu language English / German, menu size adjustable, the menu can be moved with the mouse.
+
+### Main menu
+| Option | Description |
+|---|---|
+| FPS / resolution | Current frame rate and resolution with aspect ratio |
+| FPS limit | Caps the frame rate (off by default) |
+| Graphics settings | Opens the game graphics settings (see below) |
+
+### Graphics settings
+The game's own graphics options, with more values than the game offers. Most of them take effect **immediately** in game; settings marked with `*` in the menu still need a restart. A hardware check prevents unsupported anti-aliasing or Z-buffer values.
+
+| Option | Values |
+|---|---|
+| Quality preset / custom quality | Preset 0–2 / own settings |
+| Geometry, effects, clouds, static shadows | 0–2 |
+| Sky | On / off |
+| **View distance** | 1000 – **12000** |
+| **Object distance** | 900 – **12000** |
+| **LOD factor** | 0.5 – 4 (detail of distant models) |
+| Disable LOD | Always draw the full model |
+| Bump mapping, bump distance | On / off, 20 – 200 |
+| Shadow texture, shadow filter, shadow distance | 128 – 2048, 0–2, 30 – 200 |
+| Stencil shadows* | On / off |
+| Models in fog | 100 – 500 |
+| Max. lights | 4 – 64 |
+| Anti-aliasing (MSAA) | Off, 2x, 4x, 8x |
+| Z-buffer bits*, texture compression*, VSync*, triple buffer* | |
+| Skip gamepad scan* | Faster start without a gamepad |
+
+#### View distance
+The view distance can be raised from 1000 up to 12000. With *terrain to view distance* (on by default) the terrain is drawn up to the full view distance, and the distance fog moves with it.
+
+| View distance 1000 | View distance 12000 |
+|---|---|
+| ![](screenshots/iotd_gfx_view-dist_dist-1000.jpg) | ![](screenshots/iotd_gfx_view-dist_dist-12000.jpg) |
+
+<details>
+<summary>All steps: 1000 · 1500 · 2000 · 3000 · 4500 · 6000 · 9000 · 12000</summary>
+
+| | |
+|---|---|
+| ![1000](screenshots/iotd_gfx_view-dist_dist-1000.jpg) 1000 | ![1500](screenshots/iotd_gfx_view-dist_dist-1500.jpg) 1500 |
+| ![2000](screenshots/iotd_gfx_view-dist_dist-2000.jpg) 2000 | ![3000](screenshots/iotd_gfx_view-dist_dist-3000.jpg) 3000 |
+| ![4500](screenshots/iotd_gfx_view-dist_dist-4500.jpg) 4500 | ![6000](screenshots/iotd_gfx_view-dist_dist-6000.jpg) 6000 |
+| ![9000](screenshots/iotd_gfx_view-dist_dist-9000.jpg) 9000 | ![12000](screenshots/iotd_gfx_view-dist_dist-12000.jpg) 12000 |
+
+</details>
+
+#### LOD factor
+Controls up to which distance models are drawn in full detail. Objects are drawn up to the smaller of the object distance and their own model distance, which grows with the LOD factor.
+
+| LOD factor 0.5 | LOD factor 4 |
+|---|---|
+| ![](screenshots/iotd_gfx_lod-0.5.jpg) | ![](screenshots/iotd_gfx_lod-4.jpg) |
+
+<details>
+<summary>All steps: 0.5 · 1 · 1.5 · 2 · 3 · 4</summary>
+
+| | |
+|---|---|
+| ![0.5](screenshots/iotd_gfx_lod-0.5.jpg) 0.5 | ![1](screenshots/iotd_gfx_lod-1.jpg) 1 |
+| ![1.5](screenshots/iotd_gfx_lod-1.5.jpg) 1.5 | ![2](screenshots/iotd_gfx_lod-2.jpg) 2 |
+| ![3](screenshots/iotd_gfx_lod-3.jpg) 3 | ![4](screenshots/iotd_gfx_lod-4.jpg) 4 |
+
+</details>
+
+### 1 · Image and view
+| Option | Description |
+|---|---|
+| FOV | Field of view slider. Widescreen uses **Hor+**: wider screens show more to the sides instead of cutting off top and bottom |
+| Fog | Turns the game's distance fog off (takes effect immediately) |
+| Terrain to view distance | Terrain is drawn up to the full view distance (on by default) |
+| Terrain update | Time budget for the terrain recalculation (target FPS or fixed ms) – prevents stutter |
+
+| Fog on | Fog off |
+|---|---|
+| ![](screenshots/iotd_gfx_fog_on.jpg) | ![](screenshots/iotd_gfx_fog_off.jpg) |
+
+### 2 · HUD and displays
+| Option | Description |
+|---|---|
+| HUD size | Scales the game HUD up to 400 % (for high resolutions) |
+| HUD key | Hides the game HUD and target circle (default **Scroll Lock**) |
+| Info bar | FPS and resolution at the top |
+| Frame time graph | Shows frame times as a graph |
+| Statistics | VRAM and RAM use, textures, buffers, draw calls and triangles per frame; position adjustable |
+
+### 3 · Free cam
+| Option | Description |
+|---|---|
+| Free cam | Free camera on / off, key default **Page Down**. WASD / Q / E and mouse, Shift = faster, mouse wheel = speed. The game receives no input while it is active |
+| Photo mode | Key default **F8**: freezes the camera and hides the HUD and all mod displays for a clean image. The game keeps running |
+| Free cam hint | Shows the controls on screen |
+
+### 4 · Minimap
+| Option | Description |
+|---|---|
+| Position | Corner, or drag freely with the mouse |
+| Size | In percent |
+| Coordinates | Show coordinates, text size |
+| Outline | Shows the flight boundary of the area; rotation and expand adjustable |
+| Unexplored map | Show or hide unexplored parts |
+
+### 5 · Controls
+| Option | Description |
+|---|---|
+| Keep mouse in window | The mouse cannot leave the game window |
+| Menu key | Key for the mod menu (default **Insert**) |
+
+### 6 · Debug
+Log, frame capture, CPU profiles and minimap texture export for troubleshooting. Normally leave everything off.
+
+### 7 · Resolution and window
+| Option | Description |
+|---|---|
+| Resolution | AUTO (desktop) or 1280×720 up to 5120×2160, including ultrawide |
+| Mode | Fullscreen, window or borderless window. If fullscreen fails, the mod switches to a borderless window |
+| Preview | Shows the resulting HUD size; takes effect after a game restart |
+
+**Menus in 4:3:** by default the game menus are rendered in a centered 4:3 area with black bars at the sides, separately from the widescreen game view. This keeps menu text, mouse cursor and the 3D menu scene aligned, as the original menus were made for 4:3. The bars can be turned off with `[HUD] MenuBars=0` in `dragon_gfx.ini`.
+
+### 8 · Color correction
+Brightness, contrast, color warmth and vignette (dark edges). Takes effect immediately, in game only (not in menus). With reset button.
+
+### 9 · Screenshots
+| Option | Description |
+|---|---|
+| Screenshot key | Default **F9**. Saves the game image as PNG to `dragon_gfx-mod/screenshots`; the mod menu and displays are hidden |
+| Settings in image | Writes the main graphics settings into the image (off / small / large) – as in the screenshots on this page |
+
+`dragon_gfx-mod/tools/shrink_png.bat` makes the screenshots smaller without any quality loss (double-click, or drag files onto it).
+
+## Files
+| File | Purpose |
+|---|---|
+| `dragon_gfx.dll` | The mod (game folder) |
+| `dragon_gfx-mod/dragon_gfx.ini` | Settings (created by the mod) |
+| `dragon_gfx-mod/dragon_gfx.log` | Log |
+| `dragon_gfx-mod/screenshots/` | Screenshots (F9) |
+| `dragon_gfx-mod/tools/` | `shrink_png` for smaller screenshots |
+| `dragon_gfx-mod/windowmode_on.reg` / `windowmode_off.reg` | Optional: switch the game's window mode by double-click |
+| `dragon_gfx-mod/wrapper/d3d8.dll` | Optional: custom d3d8 wrapper |
 
 ### How it is loaded
 `d3d8.dll` is not removed. `dragon_gfx.dll` works as a proxy and loads the real one itself:

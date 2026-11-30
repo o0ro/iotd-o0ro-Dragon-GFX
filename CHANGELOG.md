@@ -2,6 +2,38 @@
 
 All notable changes to `dragon_gfx.dll`. Versions up to v45 were counted as v1, v2, …; from v0.45 on the version is shown as v0.XX.
 
+## v0.81 – 2026-11-30
+- Screenshots: key F9 (changeable in the new SCREENSHOTS menu) saves the game image as PNG to `dragon_gfx-mod/screenshots`. The mod menu and displays are hidden for it. Optionally the main graphics settings are written small at the bottom left into the image (off / small / large). INI: `[Overlay] ShotKey`, `ShotLabel`.
+
+## v0.80 – 2026-11-30
+- Photo mode key: default is now F8 (Home is often the menu key). If the photo key collides with another key of the mod, F8 (or P) is used instead. Menu and HUD keys can no longer be rebound to the photo key.
+
+## v0.79 – 2026-11-30
+- Photo mode: in free cam, the photo key (default Home, changeable in the FREE CAM menu) freezes the camera and hides the game HUD, info bar, frame time graph, statistics and minimap frame for clean screenshots. Press again to move on. The game itself keeps running.
+- Color correction (new submenu): brightness, contrast, color warmth and vignette, applied immediately in game (not in menus). INI section `[Color]`.
+
+## v0.78 – 2026-11-30
+- Graphics settings: LOD factor moved next to view distance and object distance. Tooltips explain how they depend on each other: objects are drawn up to the smaller of the object distance and their own model distance, which grows with the LOD factor (and geometry).
+
+## v0.77 – 2026-11-30
+- Fix (v0.75): raising the view distance in the game had no visible effect, because the camera's far clipping distance stayed at the old value. The projection is now rebuilt on every view distance change (far clip and fog).
+
+## v0.76 – 2026-11-30
+- Graphics settings: geometry, LOD factor, disable LOD, effects, clouds, static shadows, sky, bump distance, shadow filter, shadow distance and models in fog now take effect immediately in the game (like the game itself does after a resolution change). Only settings marked with * still need a game restart.
+
+## v0.75 – 2026-11-30
+- View distance from the graphics settings now also applies right after loading a savegame (savegames store their own view distance, e.g. 9000).
+- The distance fog is updated to the new view distance, so terrain fades into fog instead of ending at a hard edge.
+
+## v0.74 – 2026-11-30
+- View distance and object view distance (graphics settings) take effect immediately with "terrain to view distance" on, also when lowered. Before, a lower value only applied after a game restart.
+
+## v0.73 – 2026-11-30
+- Menu: no row is wider than the panel any more. FREE CAM: on/off and key are now two separate rows. Shorter texts for terrain update, HUD internal resolution, "press a key", statistics, CPU profile and the files folder. Button texts are cut to the button width as a safeguard (e.g. long key names).
+
+## v0.72 – 2026-11-30
+- Key names (menu key, HUD key, free camera key) are shown in English when the menu language is English (e.g. `SCROLL LOCK` instead of the Windows name `Rollen`).
+
 ## v0.71 – 2026-11-30
 - All INI sections and keys renamed to English (e.g. `[Aufloesung]` -> `[Display]`, `[Grafik]` -> `[Graphics]`, `NebelAus` -> `FogOff`). Settings from an old INI are taken over automatically at the first start and the old entries are removed.
 - All source code and INI comments are now in English.

@@ -30,6 +30,8 @@ IMP HANDLE  WINAPI CreateFileA(const char*, DWORD, DWORD, void*, DWORD, DWORD, H
 IMP BOOL    WINAPI WriteFile(HANDLE, const void*, DWORD, DWORD*, void*);
 IMP BOOL    WINAPI CloseHandle(HANDLE);
 IMP DWORD   WINAPI GetFileAttributesA(const char*);
+IMP BOOL    WINAPI CreateDirectoryA(const char*, void*);   /* v0.81: screenshots */
+IMP void    WINAPI GetLocalTime(WORD*);                   /* SYSTEMTIME as 8 WORDs */
 IMP DWORD   WINAPI GetCurrentProcessId(void);
 IMP void    WINAPI Sleep(DWORD);
 IMP DWORD   WINAPI WaitForSingleObject(HANDLE, DWORD);
@@ -80,12 +82,13 @@ int _fltused = 0;
 void *memset(void *d, int c, unsigned n) { BYTE *p = d; while (n--) *p++ = (BYTE)c; return d; }
 void *memcpy(void *d, const void *s, unsigned n) { BYTE *p = d; const BYTE *q = s; while (n--) *p++ = *q++; return d; }
 static int slen(const char *s) { int n = 0; while (s[n]) n++; return n; }
+static int seq(const char *a, const char *b) { while (*a && *a == *b) { a++; b++; } return *a == *b; }   /* v0.74 */
 static void scpy(char *d, const char *s) { while ((*d++ = *s++)); }
 static void scat(char *d, const char *s) { scpy(d + slen(d), s); }
 
 /* --- Paths, log, INI --------------------------------------------------- */
 #define MODDIR "dragon_gfx-mod\\"   /* v45: mod folder in the game directory (formerly grafikmod) */
-#define GFX_VNUM "0.71"   /* shown as v0.XX */
+#define GFX_VNUM "0.81"   /* shown as v0.XX */
 #define GFX_VER "v" GFX_VNUM
 static HMODULE g_self;
 static char g_dir[260], g_ini[300], g_log[300];
@@ -98,6 +101,11 @@ static int g_ftg_on, g_ftg_i, g_hudoff, g_hudkey = 0x91, g_kdh; static float g_f
 /* v0.59: Free Cam (taken over from trainer v0.54) */
 static int g_fc, g_fckey = 0x22, g_kdfc, g_fchelp = 1, g_tgtoff = 1, g_land_on = 1, g_stat_on, g_stat_x = -1, g_stat_y = -1, g_stat_box[4], g_sub;   /* v0.69: statistics position (-1 = top left), submenu */
 static char g_fckeyname[24]; static void fc_set(int on);
+/* v0.79: photo mode (free cam frozen, clean image) and colour correction (slider index 0..10, 5 = neutral) */
+static int g_photo, g_photokey = 0x24 /*Home*/, g_kdph, g_cc_on, g_cc_b = 5, g_cc_c = 5, g_cc_w = 5, g_cc_v; static char g_phkeyname[24];
+#define HUD_HIDDEN (g_hudoff || g_photo)
+/* v0.81: screenshot (g_shot counts down the frames until the capture, label: 0 off, 1 small, 2 large) */
+static int g_shot, g_shotkey = 0x78 /*F9*/, g_kdsh, g_shotlabel = 1; static char g_shkeyname[24];
 
 static LONGLONG g_t0, g_tf;   /* time base for log timestamps */
 static void logw(const char *msg)
@@ -249,6 +257,16 @@ static void init_paths(void)
     g_ftg_on    = GetPrivateProfileIntA("Overlay", "FrametimeGraph", 0, g_ini);
     g_hudkey    = GetPrivateProfileIntA("Overlay", "HudKey", 0x91 /*Scroll Lock*/, g_ini);
     g_fckey     = GetPrivateProfileIntA("Overlay", "FreeCamKey", 0x22 /*Page Down*/, g_ini);   /* v0.59 */
+    g_photokey  = GetPrivateProfileIntA("Overlay", "PhotoKey", 0x77 /*F8*/, g_ini);   /* v0.79, v0.80: default F8 */
+    g_shotkey   = GetPrivateProfileIntA("Overlay", "ShotKey", 0x78 /*F9*/, g_ini);    /* v0.81 */
+    g_shotlabel = GetPrivateProfileIntA("Overlay", "ShotLabel", 1, g_ini); if (g_shotlabel < 0 || g_shotlabel > 2) g_shotlabel = 1;
+    {   int v; g_cc_on = GetPrivateProfileIntA("Color", "Enabled", 0, g_ini) ? 1 : 0;
+        v = (int)GetPrivateProfileIntA("Color", "Brightness", 0, g_ini); g_cc_b = (v + 50) / 10;    /* -50..50 % */
+        v = (int)GetPrivateProfileIntA("Color", "Contrast", 100, g_ini); g_cc_c = (v - 50) / 10;    /* 50..150 % */
+        v = (int)GetPrivateProfileIntA("Color", "Warmth", 0, g_ini);     g_cc_w = v + 5;            /* -5..5 */
+        v = (int)GetPrivateProfileIntA("Color", "Vignette", 0, g_ini);   g_cc_v = v / 10;           /* 0..100 % */
+        if (g_cc_b < 0 || g_cc_b > 10) g_cc_b = 5; if (g_cc_c < 0 || g_cc_c > 10) g_cc_c = 5;
+        if (g_cc_w < 0 || g_cc_w > 10) g_cc_w = 5; if (g_cc_v < 0 || g_cc_v > 10) g_cc_v = 0; }
     g_stat_on   = GetPrivateProfileIntA("Overlay", "Statistics", 0, g_ini) ? 1 : 0;   /* v0.68 (target circle switch removed, always hidden while HUD is off) */
     g_stat_x    = (int)GetPrivateProfileIntA("Overlay", "StatisticsX", -1, g_ini); g_stat_y = (int)GetPrivateProfileIntA("Overlay", "StatisticsY", -1, g_ini);   /* v0.69 */
     g_land_on   = GetPrivateProfileIntA("Graphics", "FullTerrain", 1, g_ini) ? 1 : 0;   /* v0.64 */
@@ -262,6 +280,14 @@ static void init_paths(void)
     cfg.x        = GetPrivateProfileIntA("Overlay", "X", -1, g_ini);   /* -1 = right */
     cfg.y        = GetPrivateProfileIntA("Overlay", "Y", -1, g_ini);   /* -1 = 20 % from the top */
     cfg.capkey   = GetPrivateProfileIntA("Overlay", "CaptureKey", 0x23 /*End*/, g_ini);
+    {   /* v0.80: photo key must not collide with another key of this mod -> F8, otherwise P */
+        int k = g_photokey, i;
+        for (i = 0; i < 3 && (k == cfg.key || k == g_hudkey || k == g_fckey || k == cfg.capkey || !k); i++) k = i == 0 ? 0x77 : 0x50;
+        if (k != g_photokey) { char b[80]; wsprintfA(b, "Fotomodus-Taste VK 0x%02X kollidiert -> VK 0x%02X", g_photokey, k); logw(b); g_photokey = k; }
+        k = g_shotkey;   /* v0.81: same for the screenshot key -> F9, otherwise F11 */
+        for (i = 0; i < 3 && (k == cfg.key || k == g_hudkey || k == g_fckey || k == cfg.capkey || k == g_photokey || !k); i++) k = i == 0 ? 0x78 : 0x7A;
+        if (k != g_shotkey) { char b[80]; wsprintfA(b, "Screenshot-Taste VK 0x%02X kollidiert -> VK 0x%02X", g_shotkey, k); logw(b); g_shotkey = k; }
+    }
     cfg.scale    = GetPrivateProfileIntA("Overlay", "Scale", 2, g_ini);
     cfg.mspeed   = GetPrivateProfileIntA("Overlay", "MouseSpeed", 100, g_ini);
     lim          = GetPrivateProfileIntA("Graphics", "FpsLimit", 0, g_ini);
@@ -412,7 +438,7 @@ static float g_cam_base = 70.0f;
 /* v0.64: terrain range. 0x5731E0 builds the view frustum for the terrain (Landscape 0x58A250) with
    range min(FarPlane, Zoom[camera+0x70C] * ObjectsFarPlane). Patch 0x573215 fmul [ebx+0x12A0] -> fmul [g_land_k];
    g_land_k = 1e6 (range = FarPlane) or ObjectsFarPlane (original), set in land_update(). */
-static float g_land_k = 1e6f; static int g_land_ok;
+static float g_land_k = 1e6f; static int g_land_ok, g_land_reread;   /* v0.74: 1 = read the registry in the next frame */
 static void install_land_patch(void)
 {
     static const BYTE orig[6] = { 0xD8, 0x8B, 0xA0, 0x12, 0x00, 0x00 };   /* fmul dword ptr [ebx+0x12A0] */
@@ -425,19 +451,32 @@ static void install_land_patch(void)
 }
 /* v0.65: the renderer's FarPlane(+0x129C)/ObjectsFarPlane(+0x12A0) were 1000/900 in game despite registry 6000
    (SetProjection writes its far argument to +0x129C, loading 0x4B4780 sets both). With FullTerrain the
-   registry values are enforced every frame (only raised). */
+   registry values are enforced every frame.
+   v0.75: enforced exactly (also lower) - a savegame (0x4B4780) brings its own values (e.g. 9000).
+   The fog (0x4B32D0, thiscall renderer, normally called from SetProjection) uses FOGSTART = [+0x5F8] * FarPlane,
+   FOGEND = FarPlane -> after changing FarPlane it is called again so the fog ends at the new view distance. */
 static int reg_get_int(const char *name, int def);
+static int land_reproj(float far);
+static void land_fog(BYTE *r)
+{
+    static const BYTE orig[4] = { 0x51, 0x56, 0x8B, 0xF1 };   /* push ecx; push esi; mov esi, ecx */
+    static int ok = -1; BYTE *p = (BYTE *)0x4B32D0; int i;
+    if (ok < 0) { ok = 1; for (i = 0; i < 4; i++) if (p[i] != orig[i]) ok = 0; if (!ok) logw("FEHLER: Nebel-Funktion 0x4B32D0 unerwartet, Nebel nicht angepasst"); }
+    if (ok && *(void **)(r + 8)) ((void (__thiscall *)(void *))p)(r);
+}
 static void land_update(void)   /* per frame */
 {
-    BYTE *app = *(BYTE **)0x65AF70, *r, *cam; static int logged, rf, ro, tick, lastf, lasto;
+    BYTE *app = *(BYTE **)0x65AF70, *r, *cam; static int logged, rf, ro, tick;
     if (!g_land_ok || !app || !(r = *(BYTE **)(app + 8))) return;
-    if ((tick++ & 127) == 0) { rf = reg_get_int("FarPlane", 0); ro = reg_get_int("ObjectsFarPlane", 0); }
+    if ((tick++ & 127) == 0 || g_land_reread) { g_land_reread = 0; rf = reg_get_int("FarPlane", 0); ro = reg_get_int("ObjectsFarPlane", 0); }
     if (g_land_on) {
-        int f = (int)*(float *)(r + 0x129C), o = (int)*(float *)(r + 0x12A0);
-        if ((f != lastf || o != lasto) && (rf > f || ro > o)) { char b[120]; lastf = f; lasto = o;
-            wsprintfA(b, "Gelaende: Renderer Far %d / ObjFar %d -> Registry %d / %d", f, o, rf, ro); logw(b); }
-        if (rf > 0 && rf <= 20000 && rf > f) *(float *)(r + 0x129C) = (float)rf;
-        if (ro > 0 && ro <= 20000 && ro > o) *(float *)(r + 0x12A0) = (float)ro;
+        int f = (int)*(float *)(r + 0x129C), o = (int)*(float *)(r + 0x12A0), fch = 0;
+        if (rf > 0 && rf <= 20000 && rf != f) { *(float *)(r + 0x129C) = (float)rf; fch = 1; }
+        if (ro > 0 && ro <= 20000 && ro != o) *(float *)(r + 0x12A0) = (float)ro;
+        if (fch || (ro > 0 && ro <= 20000 && ro != o)) { static int n; char b[120];
+            if (n < 20) { n++; wsprintfA(b, "Gelaende: Renderer Far %d / ObjFar %d -> Registry %d / %d", f, o, rf, ro); logw(b); } }
+        /* v0.77: rebuild the projection (far clip) + fog via SetProjection; menu stage: the game's next SetProjection fixes it */
+        if (fch && g_menu_a <= 0.5f && !land_reproj((float)rf)) land_fog(r);
     }
     g_land_k = g_land_on ? 1e6f : *(float *)(r + 0x12A0);
     if (!logged && (cam = *(BYTE **)(app + 0x34))) { char b[120]; logged = 1;
@@ -592,6 +631,15 @@ static void __thiscall hk_SetProj(void *self, float h, float v, float n, float f
 static void reapply_projection(void)   /* after a FOV change in the overlay */
 {
     if (g_rend && g_have_last && o_SetProj) hk_SetProj(g_rend, g_last_h, -1.0f, g_last_n, g_last_f);
+}
+/* v0.77: new view distance -> SetProjection again with the last main camera values. Note: the game's
+   3rd argument is FAR (-> +0x129C), the 4th NEAR (-> +0x1298); g_last_n/g_last_f hold them in that order. */
+static int land_reproj(float far)
+{
+    if (!g_rend || !g_have_last || !o_SetProj) return 0;
+    g_last_n = far;
+    hk_SetProj(g_rend, g_last_h, -1.0f, g_last_n, g_last_f);
+    return 1;
 }
 
 static void install_setproj_hook(void)
@@ -867,7 +915,7 @@ static UINT nverts(DWORD pt, UINT pc)
 #define FVF_RHW(f) (((f) & 0x00E) == 0x004 && (f) < 0x10000)
 #define IS_RHW() FVF_RHW(g_fvf)
 /* v0.62: only RHW draws with UI code in the call chain (0x4E5000-0x4F7FFF, frame capture) -> spell effects stay */
-#define HUD_SKIP() (g_hudoff && !g_in_overlay && g_rt_bb && g_menu_a < 0.5f && IS_RHW() && !hud_keep((DWORD)__builtin_return_address(0)) && hud_ui())
+#define HUD_SKIP() (HUD_HIDDEN && !g_in_overlay && g_rt_bb && g_menu_a < 0.5f && IS_RHW() && !hud_keep((DWORD)__builtin_return_address(0)) && hud_ui())
 static int hud_keep(DWORD ra) { return ra >= 0x470000 && ra < 0x480000; }   /* v0.58: RHW layer of the animals (DIP 0x476FEF) and other unit code 0x47xxxx */
 static int is_retaddr(DWORD v);
 static __attribute__((noinline)) int hud_ui(void)
@@ -1206,7 +1254,7 @@ static void *draw_twin(void)   /* scaled twin only when drawing to the backbuffe
     return e ? e->twin : 0;
 }
 /* v0.55: target circle/ground marker: the game draws it in func. 0x458DF0 (loop 0x45ACD2) via DIP call 0x459302 -> return 0x459308. */
-#define TGT_SKIP() (g_hudoff && g_tgtoff && g_menu_a < 0.5f && (DWORD)__builtin_return_address(0) == 0x459308 && tgt_is_circle())   /* v0.67: target circle only (effect object +0xE2 != 0), spell ground effects stay */
+#define TGT_SKIP() (HUD_HIDDEN && g_tgtoff && g_menu_a < 0.5f && (DWORD)__builtin_return_address(0) == 0x459308 && tgt_is_circle())   /* v0.67: target circle only (effect object +0xE2 != 0), spell ground effects stay */
 static int tgt_is_circle(void) { const BYTE *o = *(const BYTE **)0x65AF34; return o && o[0xE2]; }
 static HRESULT WINAPI hk_DP(void *d, DWORD pt, UINT sv, UINT pc)
 {
@@ -1823,7 +1871,7 @@ static int slider(int id, int tx, int ty, int tw, int n, int cur, int s)
 /* ======================================================================= */
 /* Graphics submenu: game settings in HKCU\Software\Primal\Dragon */
 /* ints/floats as REG_SZ, bools as REG_DWORD (as the game reads them). */
-/* The game reads almost all values only at startup -> restart required. */
+/* Many values are applied live (gset_live, v0.76), the rest only at startup. */
 /* ======================================================================= */
 static char g_valmsg[96];   /* note from the hardware check */
 typedef struct { const char *label, *sub, *name; char type; signed char def, max, n; const char *opt[8]; } GSET;
@@ -1836,7 +1884,6 @@ static const GSET gset[] = {
  { "STATISCHE SCHATTEN", "Options\\Video",     "StaticShadowsQuality", 'i', 0, 2, 3, {"0","1","2"} },
  { "HIMMEL",             "Options\\Video",     "Sky",                  'b', 1, 1, 2, {"0","1"} },
  { "LOD AUS",            "Graphics\\Models",   "DisableLOD",           'b', 0, 1, 2, {"0","1"} },
- { "LOD-FAKTOR",         "Graphics\\Models",   "LODMultiplier",        'f', 1, 5, 6, {"0.5","1","1.5","2","3","4"} },
  { "BUMPMAPPING",        "Graphics\\Models",   "BumpMapping",          'b', 0, 1, 2, {"0","1"} },
  { "BUMP-DISTANZ",       "Graphics\\Models",   "BumpDistance",         'f', 1, 4, 5, {"20","40","80","120","200"} },
  { "SCHATTEN-TEXTUR",    "Graphics\\Shadows",  "TextureSize",          'i', 0, 4, 5, {"128","256","512","1024","2048"} },
@@ -1845,6 +1892,7 @@ static const GSET gset[] = {
  { "STENCIL-SCHATTEN",   "Graphics",           "StencilShadows",       'b', 0,-1, 2, {"0","1"} },
  { "SICHTWEITE",         "Graphics",           "FarPlane",             'f', 0, 2, 8, {"1000","1500","2000","3000","4500","6000","9000","12000"} },
  { "OBJEKT-SICHTWEITE",  "Graphics",           "ObjectsFarPlane",      'f', 0, 2, 8, {"900","1500","2000","3000","4500","6000","9000","12000"} },
+ { "LOD-FAKTOR",         "Graphics\\Models",   "LODMultiplier",        'f', 1, 5, 6, {"0.5","1","1.5","2","3","4"} },   /* v0.78: next to the view distances */
  { "MODELLE IM NEBEL",   "Graphics\\Fog",      "ModelDistance",        'f', 0, 2, 4, {"100","200","300","500"} },
  { "MAX. LICHTER",       "Graphics\\Lighting", "MaxLights",            'i',-1, 3, 5, {"4","8","16","32","64"} },
  { "KANTENGLAETTUNG",    "Graphics",           "MultiSampling",        'i', 0, 2, 4, {"0","2","4","8"} },
@@ -1858,21 +1906,21 @@ static const GSET gset[] = {
 static const char *const gtip[] = {
  "QUALITAETSSTUFE DES SPIEL-OPTIONSMENUES (0 NIEDRIG, 1 MITTEL, 2 HOCH). GILT FUER GEOMETRIE, EFFEKTE, WOLKEN UND STAT. SCHATTEN, SOLANGE EIGENE QUALITAET AUS IST.",
  "AN = GEOMETRIE, EFFEKTE, WOLKEN UND STATISCHE SCHATTEN EINZELN EINSTELLEN. AUS = DAS PRESET BESTIMMT DIESE WERTE.",
- "DETAILSTUFE VON MODELLEN UND LANDSCHAFT. 2 = VEREINFACHTE MODELLE ERST IN DOPPELTER ENTFERNUNG.",
+ "DETAILSTUFE VON MODELLEN UND LANDSCHAFT. 2 = VEREINFACHTE MODELLE ERST IN DOPPELTER ENTFERNUNG. WIRKT ZUSAETZLICH ZUM LOD-FAKTOR, ALSO AUCH AUF DIE SICHTWEITE DER OBJEKTE.",
  "MENGE UND QUALITAET VON PARTIKELN (FEUER, RAUCH, ZAUBER). HOCH KANN IN GROSSEN KAEMPFEN FPS KOSTEN.",
  "QUALITAET DER WOLKENSCHICHT AM HIMMEL.",
  "SCHATTEN VON GEBAEUDEN, BAEUMEN UND FELSEN AUF DEM BODEN. 2 = OHNE ENTFERNUNGSGRENZE.",
  "HIMMEL MIT SONNE UND ATMOSPHAERE ZEICHNEN. AUS = EINFACHER HINTERGRUND.",
  "LOD = VEREINFACHTE MODELLE IN DER FERNE. AN = IMMER DAS VOLLE MODELL (SCHOENER, MEHR LAST).",
- "VERVIELFACHT DIE ENTFERNUNG, AB DER VEREINFACHTE MODELLE BENUTZT WERDEN. WIRKT NUR MIT LOD AUS = AUS.",
  "RELIEF-EFFEKT AUF OBERFLAECHEN (SCHUPPEN, MAUERWERK) DURCH LICHT UND SCHATTEN.",
  "BIS ZU DIESER ENTFERNUNG WIRD BUMPMAPPING GEZEICHNET.",
  "AUFLOESUNG DER FIGUREN-SCHATTEN IN PIXEL. HOEHER = SCHAERFERE SCHATTEN.",
  "WEICHZEICHNEN DER SCHATTENKANTEN (0 AUS, 2 AM WEICHSTEN).",
  "BIS ZU DIESER ENTFERNUNG WERDEN FIGUREN-SCHATTEN GENAU BERECHNET, DAHINTER VEREINFACHT.",
  "ANDERE, EXAKTE SCHATTENTECHNIK. KANN IN DIESEM SPIEL FEHLER UND FPS-EINBRUECHE VERURSACHEN - STANDARD AUS.",
- "MAXIMALE ZEICHENENTFERNUNG DER LANDSCHAFT.",
- "MAXIMALE ZEICHENENTFERNUNG FUER OBJEKTE (BAEUME, GEBAEUDE, EINHEITEN).",
+ "MAXIMALE ZEICHENENTFERNUNG DER LANDSCHAFT. DER NEBEL ENDET HIER. OBJEKTE WERDEN NIE WEITER GEZEICHNET ALS DIESE SICHTWEITE.",
+ "OBERGRENZE FUER OBJEKTE (BAEUME, GEBAEUDE, EINHEITEN). JEDES MODELL HAT ZUSAETZLICH EINE EIGENE MAXIMALDISTANZ, DIE MIT DEM LOD-FAKTOR WAECHST - ES GILT DER KLEINERE WERT. FUER MEHR OBJEKTE IN DER FERNE AUCH DEN LOD-FAKTOR ERHOEHEN.",
+ "VERVIELFACHT DIE ENTFERNUNGEN DER DETAILSTUFEN JEDES MODELLS UND DAMIT AUCH, WIE WEIT MODELLE UEBERHAUPT GEZEICHNET WERDEN (HOECHSTENS BIS ZUR OBJEKT-SICHTWEITE). HOEHER = MEHR OBJEKTE IN DER FERNE UND MEHR DETAILS, ABER MEHR LAST.",
  "BIS ZU DIESER ENTFERNUNG WERDEN MODELLE IM NEBEL NOCH GEZEICHNET.",
  "WIE VIELE LICHTQUELLEN EIN OBJEKT GLEICHZEITIG BELEUCHTEN. STD = WERT DES SPIELS.",
  "MSAA. GLAETTET TREPPENARTIGE KANTEN. 4X EMPFOHLEN. NEBENWIRKUNG: VORSCHAUBILD IM SPEICHERMENUE BLEIBT SCHWARZ.",
@@ -1884,29 +1932,29 @@ static const char *const gtip[] = {
 };
 typedef char gtip_count_check[(sizeof(gtip) / sizeof(gtip[0]) == NGSET) ? 1 : -1];
 static const char *const glabel_en[] = {   /* v37: English labels (same order as gset) */
- "QUALITY PRESET", "CUSTOM QUALITY", "GEOMETRY", "EFFECTS", "CLOUDS", "STATIC SHADOWS", "SKY", "DISABLE LOD", "LOD FACTOR",
+ "QUALITY PRESET", "CUSTOM QUALITY", "GEOMETRY", "EFFECTS", "CLOUDS", "STATIC SHADOWS", "SKY", "DISABLE LOD",
  "BUMP MAPPING", "BUMP DISTANCE", "SHADOW TEXTURE", "SHADOW FILTER", "SHADOW DISTANCE", "STENCIL SHADOWS", "VIEW DISTANCE",
- "OBJECT DISTANCE", "MODELS IN FOG", "MAX. LIGHTS", "ANTI-ALIASING", "Z-BUFFER BITS", "TEXTURE COMPRESS.", "VSYNC",
+ "OBJECT DISTANCE", "LOD FACTOR", "MODELS IN FOG", "MAX. LIGHTS", "ANTI-ALIASING", "Z-BUFFER BITS", "TEXTURE COMPRESS.", "VSYNC",
  "TRIPLE BUFFER", "SKIP GAMEPAD SCAN",
 };
 static const char *const gtip_en[] = {
  "QUALITY LEVEL OF THE GAME'S OPTIONS MENU (0 LOW, 1 MEDIUM, 2 HIGH). APPLIES TO GEOMETRY, EFFECTS, CLOUDS AND STATIC SHADOWS WHILE CUSTOM QUALITY IS OFF.",
  "ON = SET GEOMETRY, EFFECTS, CLOUDS AND STATIC SHADOWS INDIVIDUALLY. OFF = THE PRESET DECIDES THESE VALUES.",
- "DETAIL LEVEL OF MODELS AND TERRAIN. 2 = SIMPLIFIED MODELS ONLY AT TWICE THE DISTANCE.",
+ "DETAIL LEVEL OF MODELS AND TERRAIN. 2 = SIMPLIFIED MODELS ONLY AT TWICE THE DISTANCE. WORKS ON TOP OF THE LOD FACTOR, SO IT ALSO AFFECTS HOW FAR OBJECTS ARE DRAWN.",
  "AMOUNT AND QUALITY OF PARTICLES (FIRE, SMOKE, SPELLS). HIGH CAN COST FPS IN LARGE BATTLES.",
  "QUALITY OF THE CLOUD LAYER IN THE SKY.",
  "SHADOWS OF BUILDINGS, TREES AND ROCKS ON THE GROUND. 2 = NO DISTANCE LIMIT.",
  "DRAW THE SKY WITH SUN AND ATMOSPHERE. OFF = PLAIN BACKGROUND.",
  "LOD = SIMPLIFIED MODELS IN THE DISTANCE. ON = ALWAYS THE FULL MODEL (NICER, MORE LOAD).",
- "MULTIPLIES THE DISTANCE AT WHICH SIMPLIFIED MODELS ARE USED. ONLY WORKS WHILE DISABLE LOD IS OFF.",
  "RELIEF EFFECT ON SURFACES (SCALES, MASONRY) THROUGH LIGHT AND SHADOW.",
  "BUMP MAPPING IS DRAWN UP TO THIS DISTANCE.",
  "RESOLUTION OF CHARACTER SHADOWS IN PIXELS. HIGHER = SHARPER SHADOWS.",
  "SOFTENS SHADOW EDGES (0 OFF, 2 SOFTEST).",
  "UP TO THIS DISTANCE CHARACTER SHADOWS ARE CALCULATED EXACTLY, BEYOND IT SIMPLIFIED.",
  "DIFFERENT, EXACT SHADOW TECHNIQUE. CAN CAUSE GLITCHES AND FPS DROPS IN THIS GAME - DEFAULT OFF.",
- "MAXIMUM DRAW DISTANCE OF THE TERRAIN.",
- "MAXIMUM DRAW DISTANCE OF OBJECTS (TREES, BUILDINGS, UNITS).",
+ "MAXIMUM DRAW DISTANCE OF THE TERRAIN. THE FOG ENDS HERE. OBJECTS ARE NEVER DRAWN FURTHER THAN THIS VIEW DISTANCE.",
+ "UPPER LIMIT FOR OBJECTS (TREES, BUILDINGS, UNITS). EVERY MODEL ALSO HAS ITS OWN MAXIMUM DISTANCE THAT GROWS WITH THE LOD FACTOR - THE SMALLER VALUE APPLIES. FOR MORE OBJECTS IN THE DISTANCE ALSO RAISE THE LOD FACTOR.",
+ "MULTIPLIES THE DISTANCES OF EVERY MODEL'S DETAIL LEVELS AND SO ALSO HOW FAR MODELS ARE DRAWN AT ALL (AT MOST UP TO THE OBJECT DISTANCE). HIGHER = MORE OBJECTS IN THE DISTANCE AND MORE DETAIL, BUT MORE LOAD.",
  "UP TO THIS DISTANCE MODELS ARE STILL DRAWN INSIDE FOG.",
  "HOW MANY LIGHT SOURCES CAN LIGHT AN OBJECT AT ONCE. STD = GAME DEFAULT.",
  "MSAA. SMOOTHS JAGGED EDGES. 4X RECOMMENDED. SIDE EFFECT: PREVIEW IMAGE IN THE SAVE MENU STAYS BLACK.",
@@ -1950,6 +1998,39 @@ static void gset_load(void)
     }
     g_gloaded = 1;
 }
+/* v0.76: apply a setting in the running game. The game's config getters read the registry live; after a
+   resolution change (0x468850) the game itself calls these reload functions. Returns 1 if applied. */
+static int code_ok(DWORD va, const BYTE *b, int n) { int i; for (i = 0; i < n; i++) if (((BYTE *)va)[i] != b[i]) return 0; return 1; }
+static int gset_live(const GSET *g, int cur)
+{
+    static const BYTE f_lod[4] = { 0x56, 0x57, 0x8B, 0xF9 }, f_obj[4] = { 0x56, 0x8B, 0xF1, 0x8B };
+    BYTE *app = *(BYTE **)0x65AF70, *mr, *wo; const char *n = g->name; float fv;
+    if (!app) return 0;
+    mr = *(BYTE **)(app + 0x48);   /* model renderer (settings reader 0x47FE60) */
+    wo = *(BYTE **)(app + 0x44);   /* world/sky object */
+    fv = (float)fixnum(g->opt[cur]) / 1000.0f;
+    if (seq(n, "GeometryQuality") || seq(n, "LODMultiplier")) {          /* +0x1EC = LODMultiplier x geometry factor */
+        if (!mr || !code_ok(0x4716E0, f_lod, 4)) return 0;
+        ((void (__thiscall *)(void *))0x4716E0)(mr); return 1; }
+    if (seq(n, "Sky") || seq(n, "StaticShadowsQuality")) {               /* sky +0x50, static shadows via 0x564550 */
+        if (!wo || !code_ok(0x51ED80, f_obj, 4)) return 0;
+        ((void (__thiscall *)(void *))0x51ED80)(wo); return 1; }
+    if (seq(n, "EffectsQuality")) {
+        BYTE *o = wo ? *(BYTE **)(wo + 0xC) : 0;
+        if (!o || !code_ok(0x4513E0, f_obj, 4)) return 0;
+        ((void (__thiscall *)(void *))0x4513E0)(o); return 1; }
+    if (seq(n, "CloudsQuality")) {
+        BYTE *o = wo ? *(BYTE **)(wo + 0x10) : 0;
+        if (!o || !code_ok(0x58E250, f_obj, 4)) return 0;
+        ((void (__thiscall *)(void *))0x58E250)(o); return 1; }
+    if (!mr) return 0;                                                    /* fields written by 0x47FE60 */
+    if (seq(n, "DisableLOD"))         { mr[0x1EA] = (BYTE)(cur != 0); return 1; }
+    if (seq(n, "BumpDistance"))       { *(float *)(mr + 0x1AF4) = fv; return 1; }
+    if (seq(n, "ModelDistance"))      { *(float *)(mr + 0x1F8) = fv; return 1; }
+    if (seq(n, "FastShadowDistance")) { *(float *)(mr + 0x2D8) = fv; return 1; }
+    if (seq(n, "FilterType"))         { *(int *)(mr + 0x2BC) = cur; return 1; }
+    return 0;
+}
 static void gset_write(int i)
 {
     const GSET *g = &gset[i]; char path[128]; HANDLE k; DWORD disp;
@@ -1959,7 +2040,10 @@ static void gset_write(int i)
     if (g->type == 'b') { DWORD v = (DWORD)g_gcur[i]; RegSetValueExA(k, g->name, 0, 4, &v, 4); }
     else { const char *v = g->opt[(int)g_gcur[i]]; RegSetValueExA(k, g->name, 0, 1, v, slen(v) + 1); }
     RegCloseKey(k);
-    g_gchg[i] = 1;
+    g_land_reread = 1;
+    /* v0.74: view distances take effect immediately with FullTerrain (land_update), no restart mark */
+    g_gchg[i] = !(g_land_ok && g_land_on && g->type == 'f' && (seq(g->name, "FarPlane") || seq(g->name, "ObjectsFarPlane")));
+    if (g_gchg[i] && gset_live(g, g_gcur[i])) g_gchg[i] = 0;   /* v0.76 */
 }
 static void gset_all(int to_max)
 {
@@ -1974,7 +2058,8 @@ static int g_click;   /* click edge in this frame */
 static int hit(int x, int y, int w, int h) { return g_mousemode && !g_block && g_cx >= x && g_cx < x + w && g_cy >= y && g_cy < y + h; }
 static int button(int x, int y, int w, int h, const char *t, int s)
 {
-    int over = hit(x, y, w, h);
+    int over = hit(x, y, w, h), max = w / (6 * s); char b[64];
+    if (max > 0 && max < 64 && slen(t) > max) { memcpy(b, t, max); b[max] = 0; t = b; }   /* v0.73: never wider than the button */
     rect((float)x, (float)y, (float)w, (float)h, over ? 0xE0806030 : 0xC0403020);
     text(x + (w - slen(t) * 6 * s) / 2, y + (h - 7 * s) / 2, t, 0xFFFFE0A0);
     return over && g_click;
@@ -2044,7 +2129,7 @@ static void gfx_menu(int px, int py, int pw, int s)
     if (button(x0 + pad + 16 * 6 * s, y, 10 * 6 * s, lh, TR("STANDARD", "DEFAULTS"), s)) gset_all(0);
     if (button(x0 + w - pad - 13 * 6 * s, y, 13 * 6 * s, lh, TR("SCHLIESSEN", "CLOSE"), s)) g_gmenu = 0;
     y += lh + pad;
-    text(x0 + pad, y, any ? TR("* GEAENDERT - WIRKT NACH NEUSTART DES SPIELS", "* CHANGED - TAKES EFFECT AFTER GAME RESTART") : TR("AENDERUNGEN WIRKEN NACH NEUSTART DES SPIELS", "CHANGES TAKE EFFECT AFTER GAME RESTART"), any ? 0xFFFFD060 : 0xFF909090);
+    text(x0 + pad, y, any ? TR("* = WIRKT ERST NACH NEUSTART DES SPIELS", "* = TAKES EFFECT AFTER A GAME RESTART") : TR("AENDERUNGEN OHNE * WIRKEN SOFORT", "CHANGES WITHOUT * APPLY IMMEDIATELY"), any ? 0xFFFFD060 : 0xFF909090);
     if (g_valmsg[0]) text(x0 + pad, y + lh, g_valmsg, 0xFFFF7060);
     if (tip) {                                                        /* help text below (or above) the menu */
         int maxc = (w - 2 * pad) / (6 * s), tl = 9 * s, n = text_wrap(0, 0, maxc, tl, tip, 0, 0);
@@ -2155,7 +2240,7 @@ static void ui(int s)
         if (hit(bx, by, sb, bhh)) tip = TR("MENUE VERKLEINERN (SCHRIFTGROESSE).", "MAKE THIS MENU SMALLER (FONT SIZE).");
         if (button(bx + sb + 2 * s, by, sb, bhh, "+", s)) { cfg.scale = s < 8 ? s + 1 : 8; save_ini_int("Overlay", "Scale", cfg.scale); }
         if (hit(bx + sb + 2 * s, by, sb, bhh)) tip = TR("MENUE VERGROESSERN (SCHRIFTGROESSE).", "MAKE THIS MENU LARGER (FONT SIZE).");
-        if (button(bx + 2 * (sb + 2 * s), by, lb, bhh, TR("DE", "EN"), s)) { g_lang = !g_lang; save_ini_int("Overlay", "Language", g_lang); }
+        if (button(bx + 2 * (sb + 2 * s), by, lb, bhh, TR("DE", "EN"), s)) { g_lang = !g_lang; save_ini_int("Overlay", "Language", g_lang); g_keyname[0] = g_hudkeyname[0] = g_fckeyname[0] = g_phkeyname[0] = g_shkeyname[0] = 0; }
         if (hit(bx + 2 * (sb + 2 * s), by, lb, bhh)) tip = TR("SPRACHE: DEUTSCH. KLICK = ENGLISCH.", "LANGUAGE: ENGLISH. CLICK = GERMAN.");
         if (g_mousemode && g_btn && !g_drag && !g_block && g_cx >= x0 && g_cx < bx - s && g_cy >= y0 && g_cy < y0 + lh + pad)
             { g_drag = 8; dragdx = g_cx - x0; dragdy = g_cy - y0; }
@@ -2244,8 +2329,8 @@ static void ui(int s)
         y += lh + 4 * s;
         if (g_sh_on) {   /* v45: recalculation after terrain changes (ShadowTargetFps) */
             ry = y;
-            if (shfps_steps[g_shstep]) wsprintfA(l, TR("GELAENDE-NEUBERECHNUNG: %d FPS", "TERRAIN UPDATE: %d FPS"), shfps_steps[g_shstep]);
-            else wsprintfA(l, TR("GELAENDE-NEUBERECHNUNG: FEST %d MS", "TERRAIN UPDATE: FIXED %d MS"), (int)(g_shms * 1000 + 0.5));
+            if (shfps_steps[g_shstep]) wsprintfA(l, TR("GELAENDE-UPDATE: %d FPS", "TERRAIN UPDATE: %d FPS"), shfps_steps[g_shstep]);
+            else wsprintfA(l, TR("GELAENDE-UPDATE: FEST %d MS", "TERRAIN UPDATE: FIXED %d MS"), (int)(g_shms * 1000 + 0.5));
             text(ix, y, l, 0xFFFFFFFF); y += lh;
             st = slider(0x40000, itx, y + 3 * s, itw, NSHFPS, g_shstep, s);
             if (st != g_shstep) sh_set_step(st);
@@ -2264,15 +2349,15 @@ static void ui(int s)
         { int want = hud_steps[cfg.hudstep] ? hud_steps[cfg.hudstep] : cfg.res_h * 100 / 720; char t[32];
           if (want < 100) want = 100;
           if (want != cfg.uipct) scat(l, TR("  -> NEUSTART", "  -> RESTART"));
-          else { wsprintfA(t, TR("  INTERN %dX%d", "  INTERNAL %dX%d"), g_gw, g_gh); scat(l, t); } }
+          else { wsprintfA(t, "  (%dX%d)", g_gw, g_gh); scat(l, t); } }   /* v0.73: internal resolution, shorter */
         text(ix, y, l, 0xFFFFFFFF); y += lh;
         cfg.hudstep = slider(4, itx, y + 3 * s, itw, NHUD, cfg.hudstep, s);
         y += lh + 2 * s;
-        ROWTIP(ry, y - ry, "GROESSE VON HUD UND MENUES DES SPIELS. AUTO = PASSEND ZUR AUFLOESUNG. INTERN = AUFLOESUNG, MIT DER DAS SPIEL INTERN RECHNET. AENDERUNG WIRKT NACH NEUSTART DES SPIELS.",
-                           "SIZE OF THE GAME'S HUD AND MENUS. AUTO = MATCHES THE RESOLUTION. INTERNAL = RESOLUTION THE GAME WORKS WITH INTERNALLY. CHANGES TAKE EFFECT AFTER A GAME RESTART.");
+        ROWTIP(ry, y - ry, "GROESSE VON HUD UND MENUES DES SPIELS. AUTO = PASSEND ZUR AUFLOESUNG. IN KLAMMERN = AUFLOESUNG, MIT DER DAS SPIEL INTERN RECHNET. AENDERUNG WIRKT NACH NEUSTART DES SPIELS.",
+                           "SIZE OF THE GAME'S HUD AND MENUS. AUTO = MATCHES THE RESOLUTION. IN BRACKETS = RESOLUTION THE GAME WORKS WITH INTERNALLY. CHANGES TAKE EFFECT AFTER A GAME RESTART.");
         if (!g_hudkeyname[0]) vk_name(g_hudkey, g_hudkeyname, sizeof(g_hudkeyname));
-        if (g_keycap == 2) wsprintfA(l, TR("TASTE DRUECKEN ... (ESC = ABBRUCH)", "PRESS A KEY ... (ESC = CANCEL)"));
-        else wsprintfA(l, TR("HUD AUS/AN: %s%s", "HUD OFF/ON: %s%s"), g_hudkeyname, g_hudoff ? TR("  (AUS)", "  (HIDDEN)") : "");
+        if (g_keycap == 2) wsprintfA(l, TR("TASTE DRUECKEN (ESC=ABBRUCH)", "PRESS A KEY (ESC = CANCEL)"));
+        else wsprintfA(l, TR("HUD-TASTE: %s%s", "HUD KEY: %s%s"), g_hudkeyname, g_hudoff ? TR(" (AUS)", " (HIDDEN)") : "");
         if (button(ix, y, iw, bh, l, s)) g_keycap = g_keycap == 2 ? 0 : 2;
         ROWTIP(y, bh, "DIESE TASTE BLENDET IM SPIEL DAS KOMPLETTE HUD SAMT ZIELKREIS AUS UND WIEDER EIN (Z.B. FUER SCREENSHOTS). ZAUBEREFFEKTE UND MENUES BLEIBEN SICHTBAR. KLICK = ANDERE TASTE WAEHLEN.",
                       "THIS KEY HIDES AND SHOWS THE WHOLE IN-GAME HUD INCLUDING THE TARGET CIRCLE (E.G. FOR SCREENSHOTS). SPELL EFFECTS AND MENUS STAY VISIBLE. CLICK = CHOOSE ANOTHER KEY.");
@@ -2287,13 +2372,13 @@ static void ui(int s)
         ROWTIP(y, bh, "ZEIGT OBEN DIE ZEIT JEDES BILDES DER LETZTEN SEKUNDEN. GRUEN = FLUESSIG, GELB = UNTER 60 FPS, ROT = RUCKLER (UNTER 30 FPS).",
                       "SHOWS THE TIME OF EVERY FRAME OF THE LAST SECONDS AT THE TOP. GREEN = SMOOTH, YELLOW = BELOW 60 FPS, RED = STUTTER (BELOW 30 FPS).");
         y += lh + 4 * s;
-        wsprintfA(l, TR("STATISTIK (VRAM, OBJEKTE): %s", "STATISTICS (VRAM, OBJECTS): %s"), ON_OFF(g_stat_on));   /* v0.68 */
+        wsprintfA(l, TR("STATISTIK (VRAM): %s", "STATISTICS (VRAM): %s"), ON_OFF(g_stat_on));   /* v0.68 */
         if (button(ix, y, iw, bh, l, s)) { g_stat_on = !g_stat_on; save_ini_int("Overlay", "Statistics", g_stat_on); }
         ROWTIP(y, bh, "ZEIGT GRAFIKSPEICHER (VRAM) DES SPIELS, ARBEITSSPEICHER, GELADENE TEXTUREN UND GEOMETRIE-PUFFER (ANZAHL + MB) SOWIE DRAWS UND DREIECKE JE BILD. BEI OFFENEM MENUE MIT DER MAUS VERSCHIEBBAR.",
                       "SHOWS VIDEO MEMORY (VRAM) OF THE GAME, RAM, LOADED TEXTURES AND GEOMETRY BUFFERS (COUNT + MB) AND DRAWS AND TRIANGLES PER FRAME. CAN BE DRAGGED WITH THE MOUSE WHILE THIS MENU IS OPEN.");
         y += lh + 4 * s;
         if (g_stat_on) {   /* v0.69 */
-            wsprintfA(l, TR("STATISTIK-POSITION: %s", "STATISTICS POSITION: %s"), g_stat_x >= 0 ? TR("FREI", "FREE") : TR("OBEN LINKS", "TOP LEFT"));
+            wsprintfA(l, TR("STAT.-POSITION: %s", "STATS POSITION: %s"), g_stat_x >= 0 ? TR("FREI", "FREE") : TR("OBEN LINKS", "TOP LEFT"));
             if (button(ix, y, iw, bh, l, s) && g_stat_x >= 0) { g_stat_x = g_stat_y = -1; save_ini_int("Overlay", "StatisticsX", -1); save_ini_int("Overlay", "StatisticsY", -1); }
             ROWTIP(y, bh, "DIE STATISTIK LAESST SICH BEI OFFENEM MENUE MIT DER MAUS VERSCHIEBEN. KLICK = ZURUECK NACH OBEN LINKS.",
                           "THE STATISTICS CAN BE DRAGGED WITH THE MOUSE WHILE THIS MENU IS OPEN. CLICK = BACK TO THE TOP LEFT.");
@@ -2305,20 +2390,79 @@ static void ui(int s)
     /* --- 3: Free Cam (v0.59, taken over from the trainer) --- */
     SUBHDR(3, "FREE CAM", "FREE CAM", "FREIE KAMERA: AN/AUS, TASTE UND STEUERUNGSHINWEIS.", "FREE CAMERA: ON/OFF, KEY AND CONTROLS HINT.");
     if (g_sub == 3) {
-        int bk = 22 * 6 * s;
+        /* v0.73: on/off and key in two rows (one row was too narrow) */
         if (!g_fckeyname[0]) vk_name(g_fckey, g_fckeyname, sizeof(g_fckeyname));
         wsprintfA(l, g_fc ? TR("FREE CAM: AN", "FREE CAM: ON") : TR("FREE CAM: AUS", "FREE CAM: OFF"));
-        if (button(ix, y, iw - bk - 2 * s, bh, l, s)) fc_set(!g_fc);
-        if (g_keycap == 3) wsprintfA(l, TR("TASTE ... (ESC)", "KEY ... (ESC)"));
+        if (button(ix, y, iw, bh, l, s)) fc_set(!g_fc);
+        ROWTIP(y, bh, "KAMERA LOEST SICH VOM DRACHEN: WASD BEWEGEN, Q/E (STRG/LEER) RUNTER/HOCH, MAUS SCHAUEN, SHIFT x4, MAUSRAD TEMPO. DER DRACHE BEKOMMT SOLANGE KEINE EINGABEN.",
+                      "CAMERA DETACHES FROM THE DRAGON: WASD MOVE, Q/E (CTRL/SPACE) DOWN/UP, MOUSE LOOK, SHIFT x4, WHEEL SPEED. THE DRAGON GETS NO INPUT MEANWHILE.");
+        y += lh + 4 * s;
+        if (g_keycap == 3) wsprintfA(l, TR("TASTE DRUECKEN (ESC=ABBRUCH)", "PRESS A KEY (ESC = CANCEL)"));
         else wsprintfA(l, TR("TASTE: %s", "KEY: %s"), g_fckeyname);
-        if (button(ix + iw - bk, y, bk, bh, l, s)) g_keycap = g_keycap == 3 ? 0 : 3;
-        ROWTIP(y, bh, "KAMERA LOEST SICH VOM DRACHEN: WASD BEWEGEN, Q/E (STRG/LEER) RUNTER/HOCH, MAUS SCHAUEN, SHIFT x4, MAUSRAD TEMPO. DER DRACHE BEKOMMT SOLANGE KEINE EINGABEN. RECHTS: TASTE AENDERN (STD. BILD AB).",
-                      "CAMERA DETACHES FROM THE DRAGON: WASD MOVE, Q/E (CTRL/SPACE) DOWN/UP, MOUSE LOOK, SHIFT x4, WHEEL SPEED. THE DRAGON GETS NO INPUT MEANWHILE. RIGHT: CHANGE KEY (DEFAULT PAGE DOWN).");
+        if (button(ix, y, iw, bh, l, s)) g_keycap = g_keycap == 3 ? 0 : 3;
+        ROWTIP(y, bh, "TASTE, DIE DIE FREE CAM EIN- UND AUSSCHALTET. KLICK = ANDERE TASTE WAEHLEN (STD. BILD AB).",
+                      "KEY THAT TURNS FREE CAM ON AND OFF. CLICK = CHOOSE ANOTHER KEY (DEFAULT PAGE DOWN).");
+        y += lh + 4 * s;
+        /* v0.79: photo mode */
+        if (!g_phkeyname[0]) vk_name(g_photokey, g_phkeyname, sizeof(g_phkeyname));
+        if (g_keycap == 4) wsprintfA(l, TR("TASTE DRUECKEN (ESC=ABBRUCH)", "PRESS A KEY (ESC = CANCEL)"));
+        else wsprintfA(l, TR("FOTOMODUS: %s%s", "PHOTO MODE: %s%s"), g_phkeyname, g_photo ? " *" : "");
+        if (button(ix, y, iw, bh, l, s)) g_keycap = g_keycap == 4 ? 0 : 4;
+        ROWTIP(y, bh, "IN DER FREE CAM: DIESE TASTE FRIERT DIE KAMERA EIN (MAUS UND TASTATUR BEWEGEN NICHTS MEHR) UND BLENDET SPIEL-HUD, INFOLEISTE, GRAPH, STATISTIK UND MINIMAP-RAHMEN AUS - FUER SAUBERE SCREENSHOTS. NOCHMAL DRUECKEN = WEITER BEWEGEN. DAS SPIEL SELBST LAEUFT WEITER. KLICK = ANDERE TASTE WAEHLEN (STD. F8).",
+                      "IN FREE CAM: THIS KEY FREEZES THE CAMERA (MOUSE AND KEYBOARD NO LONGER MOVE IT) AND HIDES THE GAME HUD, INFO BAR, GRAPH, STATISTICS AND MINIMAP FRAME - FOR CLEAN SCREENSHOTS. PRESS AGAIN = MOVE ON. THE GAME ITSELF KEEPS RUNNING. CLICK = CHOOSE ANOTHER KEY (DEFAULT F8).");
         y += lh + 4 * s;   /* v0.62: controls hint can be switched off */
         wsprintfA(l, TR("FREE CAM HINWEIS: %s", "FREE CAM HINT: %s"), ON_OFF(g_fchelp));
         if (button(ix, y, iw, bh, l, s)) { g_fchelp = !g_fchelp; save_ini_int("Overlay", "FreeCamHint", g_fchelp); }
         ROWTIP(y, bh, "ZEIGT BEIM EINSCHALTEN DER FREE CAM OBEN KURZ DIE STEUERUNG AN.",
                       "BRIEFLY SHOWS THE CONTROLS AT THE TOP WHEN FREE CAM IS TURNED ON.");
+        y += lh + 4 * s;
+        SUBEND();
+    }
+
+    /* --- 8: colour correction (v0.79) --- */
+    SUBHDR(8, "FARBKORREKTUR", "COLOR CORRECTION", "HELLIGKEIT, KONTRAST, FARBWAERME UND VIGNETTE (DUNKLE RAENDER) FUER DAS SPIELBILD. WIRKT SOFORT, NUR IM SPIEL (NICHT IN MENUES).", "BRIGHTNESS, CONTRAST, COLOR WARMTH AND VIGNETTE (DARK EDGES) FOR THE GAME IMAGE. TAKES EFFECT IMMEDIATELY, IN GAME ONLY (NOT IN MENUS).");
+    if (g_sub == 8) {
+        wsprintfA(l, TR("FARBKORREKTUR: %s", "COLOR CORRECTION: %s"), ON_OFF(g_cc_on));
+        if (button(ix, y, iw, bh, l, s)) { g_cc_on = !g_cc_on; save_ini_int("Color", "Enabled", g_cc_on); }
+        ROWTIP(y, bh, "SCHALTET DIE FARBKORREKTUR EIN ODER AUS. SIE LIEGT UEBER DEM FERTIGEN BILD, ALSO AUCH UEBER DEM SPIEL-HUD (IM FOTOMODUS IST DAS AUS).",
+                      "TURNS THE COLOR CORRECTION ON OR OFF. IT IS LAID OVER THE FINISHED IMAGE, SO ALSO OVER THE GAME HUD (WHICH IS HIDDEN IN PHOTO MODE).");
+        y += lh + 4 * s;
+#define CCROW(id, var, fmt_de, fmt_en, val, tde, ten) \
+        ry = y; wsprintfA(l, TR(fmt_de, fmt_en), (val)); text(ix, y, l, g_cc_on ? 0xFFFFFFFF : 0xFF909090); y += lh; \
+        st = slider(id, itx, y + 3 * s, itw, 11, var, s); if (st != var) var = st; y += lh + 2 * s; ROWTIP(ry, y - ry, tde, ten)
+        CCROW(0x200000, g_cc_b, "HELLIGKEIT: %d%%", "BRIGHTNESS: %d%%", (g_cc_b - 5) * 10,
+              "MACHT DAS BILD HELLER ODER DUNKLER (MULTIPLIZIERT ALLE FARBEN). SCHWARZ BLEIBT SCHWARZ.", "MAKES THE IMAGE BRIGHTER OR DARKER (MULTIPLIES ALL COLORS). BLACK STAYS BLACK.");
+        CCROW(0x400000, g_cc_c, "KONTRAST: %d%%", "CONTRAST: %d%%", 50 + g_cc_c * 10,
+              "UNTERSCHIED ZWISCHEN HELL UND DUNKEL. UEBER 100 % = KRAEFTIGER, UNTER 100 % = FLAUER.", "DIFFERENCE BETWEEN LIGHT AND DARK. ABOVE 100 % = PUNCHIER, BELOW 100 % = FLATTER.");
+        CCROW(0x800000, g_cc_w, "FARBWAERME: %d", "WARMTH: %d", g_cc_w - 5,
+              "PLUS = WAERMER (WENIGER BLAU, GOLDENER), MINUS = KUEHLER (WENIGER ROT).", "PLUS = WARMER (LESS BLUE, MORE GOLDEN), MINUS = COOLER (LESS RED).");
+        CCROW(0x1000000, g_cc_v, "VIGNETTE: %d%%", "VIGNETTE: %d%%", g_cc_v * 10,
+              "DUNKELT DIE BILDRAENDER AB UND LENKT DEN BLICK IN DIE MITTE.", "DARKENS THE EDGES OF THE IMAGE AND DRAWS THE EYE TO THE CENTER.");
+#undef CCROW
+        if (button(ix, y, iw, bh, TR("ZURUECKSETZEN", "RESET"), s)) { g_cc_b = g_cc_c = g_cc_w = 5; g_cc_v = 0;
+            save_ini_int("Color", "Brightness", 0); save_ini_int("Color", "Contrast", 100); save_ini_int("Color", "Warmth", 0); save_ini_int("Color", "Vignette", 0); }
+        ROWTIP(y, bh, "ALLE FARBWERTE ZURUECK AUF NEUTRAL.", "ALL COLOR VALUES BACK TO NEUTRAL.");
+        y += lh + 4 * s;
+        SUBEND();
+    }
+
+    /* --- 9: screenshots (v0.81) --- */
+    SUBHDR(9, "SCREENSHOTS", "SCREENSHOTS", "SCREENSHOT-TASTE UND EINBLENDUNG DER GRAFIK-EINSTELLUNGEN INS BILD.", "SCREENSHOT KEY AND SETTINGS LABEL IN THE IMAGE.");
+    if (g_sub == 9) {
+        static const char *lab_de[3] = { "AUS", "KLEIN", "GROSS" }, *lab_en[3] = { "OFF", "SMALL", "LARGE" };
+        if (!g_shkeyname[0]) vk_name(g_shotkey, g_shkeyname, sizeof(g_shkeyname));
+        if (g_keycap == 5) wsprintfA(l, TR("TASTE DRUECKEN (ESC=ABBRUCH)", "PRESS A KEY (ESC = CANCEL)"));
+        else wsprintfA(l, TR("SCREENSHOT: %s", "SCREENSHOT: %s"), g_shkeyname);
+        if (button(ix, y, iw, bh, l, s)) g_keycap = g_keycap == 5 ? 0 : 5;
+        ROWTIP(y, bh, "DIESE TASTE SPEICHERT DAS SPIELBILD ALS PNG (ORDNER DRAGON_GFX-MOD/SCREENSHOTS). DIESES MENUE UND DIE MOD-ANZEIGEN SIND DABEI AUSGEBLENDET, DAS SPIEL-HUD NUR IM FOTOMODUS ODER MIT HUD-TASTE. KLICK = ANDERE TASTE WAEHLEN (STD. F9).",
+                      "THIS KEY SAVES THE GAME IMAGE AS PNG (FOLDER DRAGON_GFX-MOD/SCREENSHOTS). THIS MENU AND THE MOD DISPLAYS ARE HIDDEN FOR IT, THE GAME HUD ONLY IN PHOTO MODE OR WITH THE HUD KEY. CLICK = CHOOSE ANOTHER KEY (DEFAULT F9).");
+        y += lh + 4 * s;
+        wsprintfA(l, TR("EINSTELLUNGEN IM BILD: %s", "SETTINGS IN IMAGE: %s"), TR(lab_de[g_shotlabel], lab_en[g_shotlabel]));
+        if (button(ix, y, iw, bh, l, s)) { g_shotlabel = (g_shotlabel + 1) % 3; save_ini_int("Overlay", "ShotLabel", g_shotlabel); }
+        ROWTIP(y, bh, "SCHREIBT UNTEN LINKS DIE WICHTIGSTEN GRAFIK-EINSTELLUNGEN INS BILD (SICHTWEITEN, LOD, NEBEL, SCHATTEN, MSAA, FARBKORREKTUR). KLICK = AUS / KLEIN / GROSS.",
+                      "WRITES THE MAIN GRAPHICS SETTINGS AT THE BOTTOM LEFT INTO THE IMAGE (VIEW DISTANCES, LOD, FOG, SHADOWS, MSAA, COLOR CORRECTION). CLICK = OFF / SMALL / LARGE.");
+        y += lh + 4 * s;
+        text(ix, y, TR("DATEIEN: DRAGON_GFX-MOD/SCREENSHOTS", "FILES: DRAGON_GFX-MOD/SCREENSHOTS"), 0xFF909090);
         y += lh + 4 * s;
         SUBEND();
     }
@@ -2402,7 +2546,7 @@ static void ui(int s)
                       "KEEPS THE MOUSE CURSOR INSIDE THE GAME WINDOW WHILE THE GAME IS IN THE FOREGROUND (USEFUL WITH MULTIPLE MONITORS).");
         y += lh + 4 * s;
         /* v0.46: rebind the menu key (click -> next key pressed, ESC = cancel; polled in poll_keys) */
-        if (g_keycap == 1) wsprintfA(l, TR("TASTE DRUECKEN ... (ESC = ABBRUCH)", "PRESS A KEY ... (ESC = CANCEL)"));
+        if (g_keycap == 1) wsprintfA(l, TR("TASTE DRUECKEN (ESC=ABBRUCH)", "PRESS A KEY (ESC = CANCEL)"));
         else wsprintfA(l, TR("MENUE-TASTE: %s", "MENU KEY: %s"), g_keyname[0] ? g_keyname : TR("EINFG", "INSERT"));
         { int k; for (k = 0; l[k]; k++) if (l[k] >= 'a' && l[k] <= 'z') l[k] -= 32; }
         if (button(ix, y, iw, bh, l, s)) g_keycap = g_keycap == 1 ? 0 : 1;
@@ -2426,7 +2570,7 @@ static void ui(int s)
         ROWTIP(y, bh, "TASTE ENDE SPEICHERT DIE ZEICHENBEFEHLE EINES BILDES ALS FRAME_NN.TXT.",
                       "THE END KEY SAVES THE DRAW CALLS OF ONE FRAME AS FRAME_NN.TXT.");
         y += lh + 4 * s;
-        wsprintfA(l, TR("PROFIL-AUFNAHME (BILD AB): %s", "PROFILE CAPTURE (PG DN): %s"), ON_OFF(g_dbg_prof));
+        wsprintfA(l, TR("CPU-PROFIL (BILD AB): %s", "CPU PROFILE (PG DN): %s"), ON_OFF(g_dbg_prof));
         if (button(ix, y, iw, bh, l, s)) { g_dbg_prof = !g_dbg_prof; save_ini_int("Debug", "ProfileCapture", g_dbg_prof); }
         ROWTIP(y, bh, "TASTE BILD AB STARTET UND STOPPT EINE CPU-AUFNAHME DES SPIELS (PROFIL_NN.TXT). FUER RUCKLER.",
                       "THE PAGE DOWN KEY STARTS AND STOPS A CPU RECORDING OF THE GAME (PROFIL_NN.TXT). FOR STUTTERS.");
@@ -2447,7 +2591,7 @@ static void ui(int s)
                       "SAVES THE MINIMAP TEXTURES ONCE AS MINIMAP_TEX0/1.TGA.");
         y += lh + 4 * s;
         if (g_dbg_frame) { text(ix, y, g_capn ? TR("ENDE: FRAME GESPEICHERT", "END: FRAME SAVED") : TR("ENDE: FRAME AUFZEICHNEN", "END: CAPTURE FRAME"), 0xFF909090); y += lh + 2 * s; }
-        text(ix, y, TR("DATEIEN IM ORDNER DRAGON_GFX-MOD", "FILES IN FOLDER DRAGON_GFX-MOD"), 0xFF909090);
+        text(ix, y, TR("DATEIEN IN DRAGON_GFX-MOD", "FILES IN DRAGON_GFX-MOD"), 0xFF909090);
         y += lh + 4 * s;
         SUBEND();
     }
@@ -2488,6 +2632,10 @@ static void ui(int s)
         if (g_save & 64) save_ini_int("Minimap", "Size", mmsz_steps[g_mm_szstep]);
         if (g_save & 128) save_ini_int("Minimap", "CoordSize", g_mm_ksz);
         if (g_save & 0x40000) save_ini_int("Graphics", "ShadowTargetFps", shfps_steps[g_shstep]);
+        if (g_save & 0x200000) save_ini_int("Color", "Brightness", (g_cc_b - 5) * 10);   /* v0.79 */
+        if (g_save & 0x400000) save_ini_int("Color", "Contrast", 50 + g_cc_c * 10);
+        if (g_save & 0x800000) save_ini_int("Color", "Warmth", g_cc_w - 5);
+        if (g_save & 0x1000000) save_ini_int("Color", "Vignette", g_cc_v * 10);
         if (g_drag == 8) { cfg.x = x0; cfg.y = y0; save_ini_int("Overlay", "X", x0); save_ini_int("Overlay", "Y", y0); }
         if (g_drag == 16) { save_ini_int("Minimap", "X", g_mm_x); save_ini_int("Minimap", "Y", g_mm_y); }
         if (g_drag == 0x80000) { g_stat_x = g_stat_box[0]; g_stat_y = g_stat_box[1]; save_ini_int("Overlay", "StatisticsX", g_stat_x); save_ini_int("Overlay", "StatisticsY", g_stat_y); }   /* v0.69 */
@@ -2572,14 +2720,39 @@ static void stat_draw(int s, int y)   /* default top left; draggable with the mo
 }
 
 static char g_keyname[24];
+/* v0.72: fixed English names for non-character keys (GetKeyNameText uses the Windows language,
+   e.g. "Bild-nach-oben"); sc = scan code, ext = extended-key flag. 0 = use GetKeyNameText. */
+static const char *key_en(int sc, int ext)
+{
+    static const struct { unsigned char sc, ext; const char *n; } t[] = {
+        {0x01,0,"ESC"}, {0x0E,0,"BACKSPACE"}, {0x0F,0,"TAB"}, {0x1C,0,"ENTER"}, {0x1C,1,"NUM ENTER"},
+        {0x1D,0,"CTRL"}, {0x1D,1,"RIGHT CTRL"}, {0x2A,0,"SHIFT"}, {0x36,0,"RIGHT SHIFT"}, {0x38,0,"ALT"},
+        {0x38,1,"ALT GR"}, {0x39,0,"SPACE"}, {0x3A,0,"CAPS LOCK"}, {0x3B,0,"F1"}, {0x3C,0,"F2"}, {0x3D,0,"F3"},
+        {0x3E,0,"F4"}, {0x3F,0,"F5"}, {0x40,0,"F6"}, {0x41,0,"F7"}, {0x42,0,"F8"}, {0x43,0,"F9"}, {0x44,0,"F10"},
+        {0x57,0,"F11"}, {0x58,0,"F12"}, {0x45,0,"NUM LOCK"}, {0x45,1,"PAUSE"}, {0x46,0,"SCROLL LOCK"},
+        {0x37,0,"NUM *"}, {0x37,1,"PRINT"}, {0x35,1,"NUM /"}, {0x4A,0,"NUM -"}, {0x4E,0,"NUM +"},
+        {0x47,0,"NUM 7"}, {0x48,0,"NUM 8"}, {0x49,0,"NUM 9"}, {0x4B,0,"NUM 4"}, {0x4C,0,"NUM 5"}, {0x4D,0,"NUM 6"},
+        {0x4F,0,"NUM 1"}, {0x50,0,"NUM 2"}, {0x51,0,"NUM 3"}, {0x52,0,"NUM 0"}, {0x53,0,"NUM DEL"},
+        {0x47,1,"HOME"}, {0x48,1,"UP"}, {0x49,1,"PAGE UP"}, {0x4B,1,"LEFT"}, {0x4D,1,"RIGHT"}, {0x4F,1,"END"},
+        {0x50,1,"DOWN"}, {0x51,1,"PAGE DOWN"}, {0x52,1,"INSERT"}, {0x53,1,"DELETE"},
+        {0x5B,1,"LEFT WIN"}, {0x5C,1,"RIGHT WIN"}, {0x5D,1,"MENU"} };
+    int i;
+    for (i = 0; i < (int)(sizeof(t) / sizeof(t[0])); i++) if (t[i].sc == sc && t[i].ext == ext) return t[i].n;
+    return 0;
+}
+static void key_text(int vk, char *out, int n)   /* v0.72: key name, English table when the menu is English */
+{
+    UINT sc = MapVirtualKeyA(vk, 0); long lp = (long)(sc << 16); const char *en; int ext = 0;
+    if ((vk >= 0x21 && vk <= 0x28) || vk == 0x2D || vk == 0x2E || vk == 0x6F || vk == 0x5B || vk == 0x5C || vk == 0x5D) ext = 1;   /* extended keys */
+    if (vk == 0x13) { sc = 0x45; ext = 1; }   /* Pause */
+    if (ext) lp |= 1 << 24;
+    if (g_lang && sc && (en = key_en((int)sc, ext))) { scpy(out, en); return; }   /* names <= 11 chars, buffers 24 */
+    if (!sc || GetKeyNameTextA(lp, out, n) <= 0) wsprintfA(out, "VK %d", vk);
+}
 static void info_bar(int s)   /* top centre: mod active, key, FPS, ms/frame */
 {
     char l[96]; int pad = 3 * s, w, x;
-    if (!g_keyname[0]) {
-        UINT sc = MapVirtualKeyA(cfg.key, 0); long lp = (long)(sc << 16);
-        if ((cfg.key >= 0x21 && cfg.key <= 0x28) || cfg.key == 0x2D || cfg.key == 0x2E) lp |= 1 << 24;   /* navigation keys */
-        if (!sc || GetKeyNameTextA(lp, g_keyname, sizeof(g_keyname)) <= 0) wsprintfA(g_keyname, "VK %d", cfg.key);
-    }
+    if (!g_keyname[0]) key_text(cfg.key, g_keyname, sizeof(g_keyname));
     wsprintfA(l, TR("DRAGON GFX AKTIV   %s = MENUE   FPS %d.%d   %d.%d MS", "DRAGON GFX ACTIVE   %s = MENU   FPS %d.%d   %d.%d MS"), g_keyname, g_fps10 / 10, g_fps10 % 10, g_ms10 / 10, g_ms10 % 10);
     w = slen(l) * 6 * s + 2 * pad; x = (g_bbw - w) / 2;
     rect((float)x, 0, (float)w, (float)(7 * s + 2 * pad), 0x90000000);
@@ -2587,9 +2760,8 @@ static void info_bar(int s)   /* top centre: mod active, key, FPS, ms/frame */
 }
 static void vk_name(int vk, char *out, int n)   /* v0.48: key name (upper case) */
 {
-    UINT sc = MapVirtualKeyA(vk, 0); long lp = (long)(sc << 16); int k;
-    if ((vk >= 0x21 && vk <= 0x28) || vk == 0x2D || vk == 0x2E) lp |= 1 << 24;
-    if (!sc || GetKeyNameTextA(lp, out, n) <= 0) wsprintfA(out, "VK %d", vk);
+    int k;
+    key_text(vk, out, n);
     for (k = 0; out[k]; k++) if (out[k] >= 'a' && out[k] <= 'z') out[k] -= 32;
 }
 static void ftg_draw(int s, int y)   /* v0.48: frame time graph at the top centre, 0-50 ms, lines at 8.3 / 16.7 / 33.3 ms */
@@ -2654,7 +2826,7 @@ static void fc_set(int on)
         g_fc = 1; g_fct = GetTickCount(); g_fchud = 400; logw("Free Cam an");
     } else if (!on && g_fc) {
         if (c && c == g_fccam) { c[0x662] = (BYTE)g_fcfree; c[0x660] = (BYTE)g_fccol; }
-        g_fc = 0; g_fccam = 0; g_fchud = 0; logw("Free Cam aus");
+        g_fc = 0; g_fccam = 0; g_fchud = 0; g_photo = 0; logw("Free Cam aus");
     }
 }
 static int fc_k(int vk) { return (GetAsyncKeyState(vk) & 0x8000) != 0; }
@@ -2667,7 +2839,9 @@ static void fc_tick(void)
     c = fc_cam();
     if (!c || c != g_fccam || !player_pos(pp)) { fc_set(0); return; }
     GetWindowThreadProcessId(GetForegroundWindow(), &pid); fg = pid == GetCurrentProcessId();
-    if (fg && !cfg.visible && !g_keycap) {
+    if (g_photo && g_mouse && (vi = vt_idx(g_mouse)) >= 0) {   /* v0.79: photo mode -> camera frozen, discard mouse movement */
+        DIMOUSE ms; ((PFN_v)VT(g_mouse)[7])(g_mouse); g_divt[vi].st(g_mouse, sizeof(ms), &ms); }
+    if (fg && !cfg.visible && !g_keycap && !g_photo) {
         if (g_mouse && (vi = vt_idx(g_mouse)) >= 0) { DIMOUSE ms; float k = 0.0025f;
             ((PFN_v)VT(g_mouse)[7])(g_mouse);
             if (g_divt[vi].st(g_mouse, sizeof(ms), &ms) >= 0) {
@@ -2701,6 +2875,139 @@ static void fc_hud(int s)   /* short hint at the top (menu closed) */
     text((g_bbw - w) / 2 + 4 * s, 8 * s, l, 0xFFFFE0A0);
 }
 
+/* v0.79: colour correction without shaders - full-screen quads with blend modes over the finished image.
+   D3DBLEND ZERO 1, ONE 2, SRCCOLOR 3, DESTCOLOR 9; BLENDOP ADD 1, REVSUBTRACT 3 (dest - src). */
+static DWORD cc_grey(int v) { if (v < 0) v = 0; if (v > 255) v = 255; return 0xFF000000 | (v << 16) | (v << 8) | v; }
+static void cc_quad(DWORD src, DWORD dst, DWORD op, DWORD col)
+{
+    PFN_uu srs = (PFN_uu)VT(g_dev)[D_SetRenderState];
+    flush(); srs(g_dev, 19, src); srs(g_dev, 20, dst); srs(g_dev, 171, op);
+    rect(0, 0, (float)g_bbw + 1, (float)g_bbh + 1, col); flush();
+}
+static void cc_gquad(float x0, float y0, float x1, float y1, DWORD c00, DWORD c10, DWORD c01, DWORD c11)   /* gradient quad */
+{
+    VTX *v; int i;
+    if (g_nv + 6 > MAXV) flush();
+    v = &g_v[g_nv]; g_nv += 6;
+    v[0].x = x0; v[0].y = y0; v[0].col = c00; v[1].x = x1; v[1].y = y0; v[1].col = c10; v[2].x = x0; v[2].y = y1; v[2].col = c01;
+    v[3].x = x1; v[3].y = y0; v[3].col = c10; v[4].x = x1; v[4].y = y1; v[4].col = c11; v[5].x = x0; v[5].y = y1; v[5].col = c01;
+    for (i = 0; i < 6; i++) { v[i].z = 0; v[i].rhw = 1; }
+}
+static void cc_draw(void)
+{
+    int b = (g_cc_b - 5) * 10, c = 50 + g_cc_c * 10, w = g_cc_w - 5, vg = g_cc_v * 10;
+    PFN_uu srs = (PFN_uu)VT(g_dev)[D_SetRenderState];
+    if (c < 100) { cc_quad(1, 3, 1, cc_grey(c * 255 / 100)); cc_quad(2, 2, 1, cc_grey((100 - c) * 255 / 200)); }   /* dest*c + (1-c)/2 */
+    else if (c > 100) { cc_quad(9, 3, 1, cc_grey(c * 255 / 200)); cc_quad(2, 2, 3, cc_grey((c - 100) * 255 / 200)); }   /* dest*c - (c-1)/2 */
+    if (b > 0) cc_quad(9, 3, 1, cc_grey((100 + b) * 255 / 200));          /* dest * (1 + b) */
+    else if (b < 0) cc_quad(1, 3, 1, cc_grey((100 + b) * 255 / 100));     /* dest * (1 + b) */
+    if (w) { int a = w < 0 ? -w : w, k1 = 255 - 14 * a, k2 = 255 - 5 * a;   /* warm = less blue, cool = less red */
+        cc_quad(1, 3, 1, w > 0 ? (0xFF000000 | (255 << 16) | (k2 << 8) | k1) : (0xFF000000 | (k1 << 16) | (k2 << 8) | 255)); }
+    flush(); srs(g_dev, 19, 5); srs(g_dev, 20, 6); srs(g_dev, 171, 1);   /* back to normal alpha blending */
+    if (vg > 0) {   /* vignette: dark edges, 3x3 grid, inner rectangle transparent */
+        float W = (float)g_bbw, H = (float)g_bbh, xs[4], ys[4]; int i, j; DWORD on = (DWORD)(vg * 220 / 100) << 24, al[4][4];
+        xs[0] = 0; xs[1] = W * 0.3f; xs[2] = W * 0.7f; xs[3] = W; ys[0] = 0; ys[1] = H * 0.3f; ys[2] = H * 0.7f; ys[3] = H;
+        for (i = 0; i < 4; i++) for (j = 0; j < 4; j++) al[i][j] = (i == 0 || i == 3 || j == 0 || j == 3) ? on : 0;
+        for (i = 0; i < 3; i++) for (j = 0; j < 3; j++) if (i != 1 || j != 1)
+            cc_gquad(xs[i], ys[j], xs[i + 1], ys[j + 1], al[i][j], al[i + 1][j], al[i][j + 1], al[i + 1][j + 1]);
+        flush();
+    }
+}
+/* ---- v0.81: screenshot. The front buffer (what is on screen, also with MSAA) is read after Present, cut to the
+   game window and saved as PNG (uncompressed deflate blocks, no library needed). ---- */
+static const char *gs_val(const char *name)   /* current value of a graphics setting as text */
+{
+    int i; if (!g_gloaded) gset_load();
+    for (i = 0; i < NGSET; i++) if (seq(gset[i].name, name)) return g_gcur[i] < 0 ? "STD" : gset[i].opt[(int)g_gcur[i]];
+    return "?";
+}
+static void shot_label(void)   /* settings at the bottom left, drawn into the image */
+{
+    char l[4][128]; int n = 0, i, s = (g_bbh >= 1000 ? 2 : 1) * g_shotlabel, lh = 9 * s, w = 0, x0 = 4 * s, y0, k;
+    wsprintfA(l[n++], "DRAGON GFX V" GFX_VNUM "  %dX%d  FOV %d%%  FPS %d", g_bbw, g_bbh, fov_steps[cfg.fovstep], g_fps10 / 10);
+    wsprintfA(l[n++], TR("SICHTWEITE %s  OBJEKTE %s  LOD-FAKTOR %s  GEOMETRIE %s  NEBEL %s", "VIEW DIST %s  OBJECTS %s  LOD FACTOR %s  GEOMETRY %s  FOG %s"),
+              gs_val("FarPlane"), gs_val("ObjectsFarPlane"), gs_val("LODMultiplier"), gs_val("GeometryQuality"), g_fog_off ? TR("AUS", "OFF") : TR("AN", "ON"));
+    wsprintfA(l[n++], TR("EFFEKTE %s  WOLKEN %s  STAT. SCHATTEN %s  SCHATTEN-DIST. %s  MSAA %sX", "EFFECTS %s  CLOUDS %s  STATIC SHADOWS %s  SHADOW DIST %s  MSAA %sX"),
+              gs_val("EffectsQuality"), gs_val("CloudsQuality"), gs_val("StaticShadowsQuality"), gs_val("FastShadowDistance"), gs_val("MultiSampling"));
+    if (g_cc_on) wsprintfA(l[n++], TR("FARBE: HELLIGKEIT %d  KONTRAST %d%%  WAERME %d  VIGNETTE %d%%", "COLOR: BRIGHTNESS %d  CONTRAST %d%%  WARMTH %d  VIGNETTE %d%%"),
+              (g_cc_b - 5) * 10, 50 + g_cc_c * 10, g_cc_w - 5, g_cc_v * 10);
+    for (i = 0; i < n; i++) { k = slen(l[i]) * 6 * s; if (k > w) w = k; }
+    y0 = g_bbh - n * lh - 6 * s;
+    { int so = g_s; g_s = s;
+      rect((float)(x0 - 3 * s), (float)(y0 - 3 * s), (float)(w + 6 * s), (float)(n * lh + 4 * s), 0x90000000);
+      for (i = 0; i < n; i++) text(x0, y0 + i * lh, l[i], 0xFFF0F0F0);
+      g_s = so; }
+}
+static DWORD g_crct[256];
+static DWORD png_crc(DWORD c, const BYTE *p, DWORD n)
+{
+    if (!g_crct[1]) { DWORD i, k, v; for (i = 0; i < 256; i++) { v = i; for (k = 0; k < 8; k++) v = (v & 1) ? 0xEDB88320 ^ (v >> 1) : v >> 1; g_crct[i] = v; } }
+    while (n--) c = g_crct[(c ^ *p++) & 0xFF] ^ (c >> 8);
+    return c;
+}
+static void be32(BYTE *p, DWORD v) { p[0] = (BYTE)(v >> 24); p[1] = (BYTE)(v >> 16); p[2] = (BYTE)(v >> 8); p[3] = (BYTE)v; }
+static void png_chunk(HANDLE h, const char *type, const BYTE *d, DWORD n)
+{
+    BYTE b[8]; DWORD wr, c;
+    be32(b, n); memcpy(b + 4, type, 4); WriteFile(h, b, 8, &wr, 0);
+    c = png_crc(0xFFFFFFFF, (const BYTE *)type, 4);
+    if (n) { WriteFile(h, d, n, &wr, 0); c = png_crc(c, d, n); }
+    be32(b, c ^ 0xFFFFFFFF); WriteFile(h, b, 4, &wr, 0);
+}
+static int png_write(const char *path, const BYTE *rgb, int w, int h)   /* rgb: rows of 1 filter byte + w*3 bytes */
+{
+    DWORD raw = (DWORD)h * (w * 3 + 1), nb = raw / 65535 + 1, zl = 2 + raw + nb * 5 + 4, pos = 2, left = raw, a = 1, bb = 0, i;
+    BYTE *z = VirtualAlloc(0, zl, 0x3000, 0x04), hdr[13]; HANDLE f; const BYTE *p = rgb;
+    static const BYTE sig[8] = { 0x89, 'P', 'N', 'G', 13, 10, 26, 10 };
+    if (!z) return 0;
+    z[0] = 0x78; z[1] = 0x01;
+    while (left) {   /* stored deflate blocks */
+        DWORD n = left > 65535 ? 65535 : left;
+        z[pos++] = left == n; z[pos++] = (BYTE)n; z[pos++] = (BYTE)(n >> 8); z[pos++] = (BYTE)~n; z[pos++] = (BYTE)(~n >> 8);
+        memcpy(z + pos, p, n);
+        for (i = 0; i < n; i++) { a = (a + p[i]) % 65521; bb = (bb + a) % 65521; }
+        pos += n; p += n; left -= n;
+    }
+    be32(z + pos, (bb << 16) | a); pos += 4;
+    f = CreateFileA(path, 0x40000000, 0, 0, 2 /*CREATE_ALWAYS*/, 0x80, 0);
+    if (f == (HANDLE)-1) { VirtualFree(z, 0, 0x8000); return 0; }
+    { DWORD wr; WriteFile(f, sig, 8, &wr, 0); }
+    be32(hdr, (DWORD)w); be32(hdr + 4, (DWORD)h); hdr[8] = 8; hdr[9] = 2; hdr[10] = hdr[11] = hdr[12] = 0;   /* 8 bit RGB */
+    png_chunk(f, "IHDR", hdr, 13); png_chunk(f, "IDAT", z, pos); png_chunk(f, "IEND", 0, 0);
+    CloseHandle(f); VirtualFree(z, 0, 0x8000);
+    return 1;
+}
+static void shot_save(void *dev)
+{
+    DWORD dm[4]; void *surf = 0; DWORD lr[2]; long rc[4] = { 0, 0, 0, 0 }, pt[2] = { 0, 0 }; int x0 = 0, y0 = 0, w, h, x, y;
+    struct { DWORD cb; long mon[4], work[4]; DWORD fl; } mi; BYTE *rgb; char path[300], b[200]; WORD t[8];
+    if (((HRESULT (WINAPI *)(void *, DWORD *))VT(dev)[8])(dev, dm) < 0) { logw("Screenshot: GetDisplayMode fehlgeschlagen"); return; }
+    if (((HRESULT (WINAPI *)(void *, UINT, UINT, DWORD, void **))VT(dev)[27])(dev, dm[0], dm[1], 21 /*A8R8G8B8*/, &surf) < 0 || !surf) { logw("Screenshot: CreateImageSurface fehlgeschlagen"); return; }
+    if (((HRESULT (WINAPI *)(void *, void *))VT(dev)[30])(dev, surf) < 0) { logw("Screenshot: GetFrontBuffer fehlgeschlagen"); ((PFN_v)VT(surf)[2])(surf); return; }
+    w = dm[0]; h = dm[1];
+    if (g_hwnd && GetClientRect(g_hwnd, rc) && ClientToScreen(g_hwnd, pt)) {   /* cut to the game window (screen -> monitor coordinates) */
+        mi.cb = sizeof(mi);
+        if (GetMonitorInfoA(MonitorFromWindow(g_hwnd, 2), &mi)) { pt[0] -= mi.mon[0]; pt[1] -= mi.mon[1]; }
+        x0 = pt[0]; y0 = pt[1]; w = rc[2]; h = rc[3];
+        if (x0 < 0) { w += x0; x0 = 0; } if (y0 < 0) { h += y0; y0 = 0; }
+        if (x0 + w > (int)dm[0]) w = dm[0] - x0; if (y0 + h > (int)dm[1]) h = dm[1] - y0;
+    }
+    if (w <= 0 || h <= 0 || ((HRESULT (WINAPI *)(void *, DWORD *, void *, DWORD))VT(surf)[9])(surf, lr, 0, 0x10 /*READONLY*/) < 0) { logw("Screenshot: LockRect fehlgeschlagen"); ((PFN_v)VT(surf)[2])(surf); return; }
+    rgb = VirtualAlloc(0, (DWORD)h * (w * 3 + 1), 0x3000, 0x04);
+    if (rgb) for (y = 0; y < h; y++) {
+        const BYTE *s = (const BYTE *)lr[1] + (y0 + y) * (int)lr[0] + x0 * 4; BYTE *d = rgb + y * (w * 3 + 1);
+        *d++ = 0; for (x = 0; x < w; x++, s += 4) { *d++ = s[2]; *d++ = s[1]; *d++ = s[0]; }
+    }
+    ((HRESULT (WINAPI *)(void *))VT(surf)[10])(surf); ((PFN_v)VT(surf)[2])(surf);
+    if (!rgb) return;
+    wsprintfA(path, "%s" MODDIR "screenshots", g_dir); CreateDirectoryA(path, 0);
+    GetLocalTime(t);
+    wsprintfA(path, "%s" MODDIR "screenshots\\shot_%04d%02d%02d_%02d%02d%02d_%03d.png", g_dir, t[0], t[1], t[3], t[4], t[5], t[6], t[7]);
+    if (png_write(path, rgb, w, h)) { wsprintfA(b, "Screenshot %dx%d: %s", w, h, path); logw(b); g_fcmsg = TR("SCREENSHOT GESPEICHERT", "SCREENSHOT SAVED"); }
+    else { logw("Screenshot: Datei nicht schreibbar"); g_fcmsg = TR("SCREENSHOT FEHLGESCHLAGEN", "SCREENSHOT FAILED"); }
+    g_fcmsgt = 90;
+    VirtualFree(rgb, 0, 0x8000);
+}
 static void draw_overlay(void *dev)
 {
     DWORD rs_old[NRS], ts_old[4], ts1c, ts1a, vs, ps = 0; void *tex = 0; unsigned i;
@@ -2730,9 +3037,11 @@ static void draw_overlay(void *dev)
         float cw = g_bbh * g_menu_a, x0 = (g_bbw - cw) * 0.5f;
         if (x0 > 1) { rect(0, 0, x0 + 1, (float)g_bbh + 1, 0xFF000000); rect(x0 + cw, 0, x0 + 1, (float)g_bbh + 1, 0xFF000000); }
     }
-    if (g_mm_seen && g_mm_on && (g_mm_frame || g_mm_kontur) && g_menu_a < 0.5f) mm_frame();
-    if (g_mm_seen && g_mm_on && g_mm_koord && g_menu_a < 0.5f) mm_coords();
-    {   int hide = g_hudoff && g_menu_a < 0.5f;   /* v0.48: HUD off -> info bar/graph hidden too (menu stays) */
+    if (g_cc_on && g_menu_a < 0.5f) cc_draw();   /* v0.79: colour correction first, the mod's own displays stay unchanged */
+    if (g_mm_seen && g_mm_on && (g_mm_frame || g_mm_kontur) && g_menu_a < 0.5f && !g_photo) mm_frame();
+    if (g_mm_seen && g_mm_on && g_mm_koord && g_menu_a < 0.5f && !g_photo) mm_coords();
+    if (g_shot > 0) { if (g_shotlabel) shot_label(); }   /* v0.81: screenshot frames: only the settings label, no menu/displays */
+    else {   int hide = HUD_HIDDEN && g_menu_a < 0.5f;   /* v0.48: HUD off -> info bar/graph hidden too (menu stays); v0.79: photo mode too */
         if (g_ftg_on && (!hide || cfg.visible)) ftg_draw(g_s, !cfg.visible && cfg.info ? 15 * g_s : 2 * g_s);
         if (g_stat_on && (!hide || cfg.visible)) stat_draw(g_s, 4 * g_s);   /* v0.68 */
         if (cfg.visible) ui(g_s);
@@ -2775,13 +3084,19 @@ static void poll_keys(void)
             else if (down) {
                 int was = g_keycap; armed = 0; g_keycap = 0;
                 if (down != 0x1B && down != cfg.capkey && down != 0x21) {
-                    if (was == 3 && down != cfg.key && down != g_hudkey) {   /* v0.59: Free Cam key */
+                    if (was == 5 && down != cfg.key && down != g_hudkey && down != g_fckey && down != g_photokey) {   /* v0.81: screenshot key */
+                        g_shotkey = down; g_shkeyname[0] = 0; save_ini_int("Overlay", "ShotKey", down); g_kdsh = 1;
+                        { char b[64]; wsprintfA(b, "Screenshot-Taste neu: VK 0x%02X", down); logw(b); }
+                    } else if (was == 4 && down != cfg.key && down != g_hudkey && down != g_fckey && down != g_shotkey) {   /* v0.79: photo mode key */
+                        g_photokey = down; g_phkeyname[0] = 0; save_ini_int("Overlay", "PhotoKey", down); g_kdph = 1;
+                        { char b[64]; wsprintfA(b, "Fotomodus-Taste neu: VK 0x%02X", down); logw(b); }
+                    } else if (was == 3 && down != cfg.key && down != g_hudkey && down != g_photokey && down != g_shotkey) {   /* v0.59: Free Cam key */
                         g_fckey = down; g_fckeyname[0] = 0; save_ini_int("Overlay", "FreeCamKey", down); g_kdfc = 1;
                         { char b[64]; wsprintfA(b, "Free-Cam-Taste neu: VK 0x%02X", down); logw(b); }
-                    } else if (was == 2 && down != cfg.key && down != g_fckey) {   /* v0.48: HUD key */
+                    } else if (was == 2 && down != cfg.key && down != g_fckey && down != g_photokey && down != g_shotkey) {   /* v0.48: HUD key */
                         g_hudkey = down; g_hudkeyname[0] = 0; save_ini_int("Overlay", "HudKey", down);
                         { char b[64]; wsprintfA(b, "HUD-Taste neu: VK 0x%02X", down); logw(b); }
-                    } else if (was == 1 && down != g_hudkey && down != g_fckey) {
+                    } else if (was == 1 && down != g_hudkey && down != g_fckey && down != g_photokey && down != g_shotkey) {
                         cfg.key = down; g_keyname[0] = 0; save_ini_int("Overlay", "ToggleKey", down);
                         { char b[64]; wsprintfA(b, "Menue-Taste neu: VK 0x%02X", down); logw(b); }
                     }
@@ -2802,6 +3117,20 @@ static void poll_keys(void)
         int df = g_fckey && (GetAsyncKeyState(g_fckey) & 0x8000) != 0;
         if (df && !g_kdfc) fc_set(!g_fc);
         g_kdfc = df;
+    }
+    {   /* v0.79: photo mode on/off (only in free cam) */
+        int dp = g_photokey && (GetAsyncKeyState(g_photokey) & 0x8000) != 0;
+        if (dp && !g_kdph) {
+            if (!g_fc) { g_fcmsg = TR("FOTOMODUS: ERST FREE CAM EINSCHALTEN", "PHOTO MODE: TURN ON FREE CAM FIRST"); g_fcmsgt = 180; }
+            else { g_photo = !g_photo; g_fchud = 0; g_fcmsg = g_photo ? TR("FOTOMODUS AN", "PHOTO MODE ON") : TR("FOTOMODUS AUS", "PHOTO MODE OFF"); g_fcmsgt = 60;
+                   logw(g_photo ? "Fotomodus an" : "Fotomodus aus"); }
+        }
+        g_kdph = dp;
+    }
+    {   /* v0.81: screenshot */
+        int ds = g_shotkey && (GetAsyncKeyState(g_shotkey) & 0x8000) != 0;
+        if (ds && !g_kdsh && !g_shot) g_shot = 3;
+        g_kdsh = ds;
     }
     if (d1 && !g_kd1) cfg.visible = !cfg.visible;
     if (!cfg.visible) g_mousemode = 0;
@@ -2850,7 +3179,7 @@ static HRESULT WINAPI hk_Present(void *dev, const void *a, const void *b, HWND w
     if (g_mousemode) read_overlay_mouse();
     fc_tick();   /* v0.59 */
     if (g_capturing) { g_capturing = 0; cap_flush(); }
-    if (cfg.visible || cfg.info || g_ftg_on || g_stat_on || (g_fc && g_fchud > 0 && g_fchelp) || g_fcmsgt > 0 || (cfg.menubars && g_menu_a > 0.5f) || (g_mm_seen && g_mm_on && (g_mm_frame || g_mm_kontur || g_mm_koord))) draw_overlay(dev);
+    if (g_shot > 0 || cfg.visible || cfg.info || g_ftg_on || g_stat_on || g_cc_on || (g_fc && g_fchud > 0 && g_fchelp) || g_fcmsgt > 0 || (cfg.menubars && g_menu_a > 0.5f) || (g_mm_seen && g_mm_on && (g_mm_frame || g_mm_kontur || g_mm_koord))) draw_overlay(dev);
     g_mm_seen = 0; g_mm_act = 0;
     if (g_capreq) { g_capreq = 0; g_capturing = 1; g_caplen = 0; capw("FRAME-AUFZEICHNUNG"); { char b[64]; wsprintfA(b, "menu_a=%d (x1000) spiel=%dx%d", (int)(g_menu_a * 1000), g_gw, g_gh); capw(b); } { char b[64]; int i, n = 0; for (i = 0; i < g_nvbs; i++) if (g_vbs[i].vb) n++; wsprintfA(b, "VB-Eintraege %d/%d  rt_bb=%d bbsurf=%08X", n, g_nvbs, g_rt_bb, (DWORD)g_bbsurf); capw(b); } }
     {
@@ -2861,6 +3190,7 @@ static HRESULT WINAPI hk_Present(void *dev, const void *a, const void *b, HWND w
         if (g_scale_on) { a = 0; b = 0; }               /* whole backbuffer into the whole window */
         QueryPerformanceCounter(&t1);
         hr = o_Present(dev, a, b, w, r);
+        if (g_shot > 0 && --g_shot == 0 && hr >= 0) shot_save(dev);   /* v0.81: after the 3rd prepared frame */
         QueryPerformanceCounter(&t2);
         work = tend ? (double)(t0 - tend) * 1000.0 / (double)g_tf : 0; pres = (double)(t2 - t1) * 1000.0 / (double)g_tf;
         {   /* v25: first 30 slow frames individually, then one line per phase; hitches (>= 200 ms) only as frame pause */
