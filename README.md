@@ -2,7 +2,7 @@
 
 Graphics mod (`dragon_gfx.dll`) for **The I of the Dragon**: widescreen, higher view distance, FPS limit, free camera, color correction, screenshots and many more display options. Press **Insert** in game to open the mod menu (key can be changed).
 
-![View distance 12000](screenshots/iotd_gfx_view-dist_dist-12000.jpg)
+![Dragon GFX](screenshots/banner.jpg)
 
 ## Requirements
 - **The I of the Dragon – English Steam version.** Other versions are not supported.
