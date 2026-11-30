@@ -88,7 +88,7 @@ static void scat(char *d, const char *s) { scpy(d + slen(d), s); }
 
 /* --- Paths, log, INI --------------------------------------------------- */
 #define MODDIR "dragon_gfx-mod\\"   /* v45: mod folder in the game directory (formerly grafikmod) */
-#define GFX_VNUM "0.87"   /* shown as v0.XX */
+#define GFX_VNUM "0.88"   /* shown as v0.XX */
 #define GFX_VER "v" GFX_VNUM
 static HMODULE g_self;
 static char g_dir[260], g_ini[300], g_log[300];
@@ -238,6 +238,15 @@ static void ini_migrate(void)
              wsprintfA(v, "INI: %d alte Eintraege auf englische Namen umgestellt", n); logw(v); }
 }
 
+/* v0.88: HUD percent for a real resolution, limited so the game resolution stays at least 640x360
+   (smaller game resolutions crash the game, e.g. 1920x1080 at 350 % = 548x308). 0 = AUTO (height / 720). */
+static int hud_pct(int step_pct, int w, int h)
+{
+    int p = step_pct ? step_pct : h * 100 / 720, mw = w * 100 / 640, mh = h * 100 / 360;
+    if (p > mw) p = mw; if (p > mh) p = mh;
+    return p < 100 ? 100 : p;
+}
+
 static void init_paths(void)
 {
     int i, lim;
@@ -315,7 +324,7 @@ static void init_paths(void)
       for (i = 0; i < NHUD; i++) if (hud_steps[i] == hp) cfg.hudstep = i; }
     for (i = 0; i < NFOV; i++) if (fov_steps[i] == lim) cfg.fovstep = i;
     if (cfg.res_w <= 0 || cfg.res_h <= 0) { cfg.res_w = GetSystemMetrics(0); cfg.res_h = GetSystemMetrics(1); }
-    cfg.uipct = hud_steps[cfg.hudstep] ? hud_steps[cfg.hudstep] : cfg.res_h * 100 / 720;
+    cfg.uipct = hud_pct(hud_steps[cfg.hudstep], cfg.res_w, cfg.res_h);   /* v0.88: limited */
     if (cfg.uipct < 100) cfg.uipct = 100;
     g_gw = cfg.res_w * 100 / cfg.uipct; g_gh = cfg.res_h * 100 / cfg.uipct;
     g_scale_on = cfg.res_on && cfg.uipct > 100;   /* v0.70: in all window modes (fullscreen via the reported virtual mode) */
@@ -2305,7 +2314,7 @@ static void ui(int s)
         ROWTIP(y, bh, "KLICK = NAECHSTER MODUS. VOLLBILD = EXKLUSIV, AUFLOESUNG MUSS DER MONITOR KOENNEN (SONST AUTOMATISCH RANDLOS). FENSTER = MIT TITELLEISTE, INNENFLAECHE = AUFLOESUNG. RANDLOSES FENSTER = UEBER DEN GANZEN MONITOR, SCHNELLES ALT+TAB. WIRKT NACH NEUSTART.",
                       "CLICK = NEXT MODE. FULLSCREEN = EXCLUSIVE, THE MONITOR MUST SUPPORT THE RESOLUTION (OTHERWISE BORDERLESS AUTOMATICALLY). WINDOW = WITH TITLE BAR, INNER AREA = RESOLUTION. BORDERLESS WINDOW = COVERS THE WHOLE MONITOR, FAST ALT+TAB. TAKES EFFECT AFTER A RESTART.");
         y += lh + 4 * s;
-        { int want = hud_steps[cfg.hudstep] ? hud_steps[cfg.hudstep] : rh * 100 / 720; if (want < 100) want = 100;
+        { int want = hud_pct(hud_steps[cfg.hudstep], rw, rh);   /* v0.88 */
           wsprintfA(l, TR("HUD %d%%, SPIEL %dX%d", "HUD %d%%, GAME %dX%d"), want, rw * 100 / want, rh * 100 / want);
           text(ix, y, l, 0xFFC0C0C0); y += lh; }
         if (g_res_sel != g_res_start || g_mode_sel != g_mode_start) { text(ix, y, TR("-> NEUSTART NOETIG", "-> RESTART NEEDED"), 0xFFFFD060); y += lh; }
@@ -2357,9 +2366,9 @@ static void ui(int s)
     if (g_sub == 2) {
         ry = y;
         if (hud_steps[cfg.hudstep]) wsprintfA(l, "HUD %d%%", hud_steps[cfg.hudstep]); else { int rw, rh, a; res_sel_wh(g_res_sel, &rw, &rh); a = rh * 100 / 720; wsprintfA(l, "HUD AUTO %d%%", a < 100 ? 100 : a); }   /* v0.70 */
-        { int want = hud_steps[cfg.hudstep] ? hud_steps[cfg.hudstep] : cfg.res_h * 100 / 720; char t[32];
-          if (want < 100) want = 100;
-          if (want != cfg.uipct) scat(l, TR("  -> NEUSTART", "  -> RESTART"));
+        { int want = hud_pct(hud_steps[cfg.hudstep], cfg.res_w, cfg.res_h); char t[32];   /* v0.88 */
+          if (hud_steps[cfg.hudstep] > want) { wsprintfA(t, "  -> MAX %d%%", want); scat(l, t); }   /* v0.88: limited (game min. 640x360) */
+          else if (want != cfg.uipct) scat(l, TR("  -> NEUSTART", "  -> RESTART"));
           else { wsprintfA(t, "  (%dX%d)", g_gw, g_gh); scat(l, t); } }   /* v0.73: internal resolution, shorter */
         text(ix, y, l, 0xFFFFFFFF); y += lh;
         cfg.hudstep = slider(4, itx, y + 3 * s, itw, NHUD, cfg.hudstep, s);

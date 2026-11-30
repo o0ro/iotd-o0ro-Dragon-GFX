@@ -2,6 +2,9 @@
 
 All notable changes to `dragon_gfx.dll`. Versions up to v45 were counted as v1, v2, …; from v0.45 on the version is shown as v0.XX.
 
+## v0.88 – 2026-11-30
+- Fix: crash with a high HUD size for the resolution (e.g. 1920x1080 at 350 % = game resolution 548x308). The HUD size is now limited so the game resolution stays at least 640x360; the menu shows the limit (`-> MAX 300%`).
+
 ## v0.87 – 2026-11-30
 - Fix: with HUD size 100 % (and below 720 px height) the game menus were stretched over the full width, because the 4:3 menu area needs the HUD scaling path. That path now also runs at 100 % (factor 1) while the menu bars are on.
 

@@ -99,11 +99,30 @@ Controls up to which distance models are drawn in full detail. Objects are drawn
 ### 2 · HUD and displays
 | Option | Description |
 |---|---|
-| HUD size | Scales the game HUD up to 400 % (for high resolutions) |
+| HUD size | Scales the game HUD up to 400 % (for high resolutions). Limited so the internal game resolution stays at least 640×360 (e.g. max. 300 % at 1920×1080) |
 | HUD key | Hides the game HUD and target circle (default **Scroll Lock**) |
 | Info bar | FPS and resolution at the top |
 | Frame time graph | Shows frame times as a graph |
 | Statistics | VRAM and RAM use, textures, buffers, draw calls and triangles per frame; position adjustable |
+
+#### HUD scaling
+The original HUD has a fixed pixel size and gets tiny on high resolutions. The HUD size enlarges it in steps: the game works with a smaller internal resolution (shown in the image label, e.g. 640×360 at 300 %) and the mod scales it to the real screen. The 3D view stays sharp, as the screenshots show. Same position at 1920×1080:
+
+| HUD 100 % | HUD 300 % |
+|---|---|
+| ![](screenshots/iotd_gfx_hud_scaling-100.jpg) | ![](screenshots/iotd_gfx_hud_scaling-300.jpg) |
+
+<details>
+<summary>All steps: 100 · 125 · 150 · 175 · 200 · 225 · 250 · 300 %</summary>
+
+| | |
+|---|---|
+| ![100](screenshots/iotd_gfx_hud_scaling-100.jpg) 100 % | ![125](screenshots/iotd_gfx_hud_scaling-125.jpg) 125 % |
+| ![150](screenshots/iotd_gfx_hud_scaling-150.jpg) 150 % | ![175](screenshots/iotd_gfx_hud_scaling-175.jpg) 175 % |
+| ![200](screenshots/iotd_gfx_hud_scaling-200.jpg) 200 % | ![225](screenshots/iotd_gfx_hud_scaling-225.jpg) 225 % |
+| ![250](screenshots/iotd_gfx_hud_scaling-250.jpg) 250 % | ![300](screenshots/iotd_gfx_hud_scaling-300.jpg) 300 % |
+
+</details>
 
 ### 3 · Free cam
 | Option | Description |
