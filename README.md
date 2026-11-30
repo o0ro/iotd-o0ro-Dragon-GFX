@@ -4,6 +4,23 @@ Graphics mod (`dragon_gfx.dll`) for **The I of the Dragon**: widescreen, higher 
 
 ![Dragon GFX](screenshots/banner.jpg)
 
+## Contents
+- [Requirements](#requirements) · [Installation](#installation)
+- [Options](#options)
+  - [Main menu](#main-menu)
+  - [Graphics settings](#graphics-settings) – [Default vs. maximum](#default-vs-maximum) · [Shadow resolution](#shadow-resolution) · [Anti-aliasing](#anti-aliasing-msaa) · [View distance](#view-distance) · [LOD factor](#lod-factor)
+  - [1 · Image and view](#1--image-and-view)
+  - [2 · HUD and displays](#2--hud-and-displays) – [HUD scaling](#hud-scaling)
+  - [3 · Free cam](#3--free-cam)
+  - [4 · Minimap](#4--minimap)
+  - [5 · Controls](#5--controls)
+  - [6 · Debug](#6--debug)
+  - [7 · Resolution and window](#7--resolution-and-window) – [Aspect ratios](#aspect-ratios)
+  - [8 · Color correction](#8--color-correction)
+  - [9 · Screenshots](#9--screenshots)
+- [Files](#files) · [How it is loaded](#how-it-is-loaded)
+- [Build](#build) · [Changelog](#changelog) · [License](#license)
+
 ## Requirements
 - **The I of the Dragon – English Steam version.** Other versions are not supported.
 - **[o0ro Modpatcher](https://github.com/o0ro/iotd-o0ro-Modpatcher) – required for installation.** It patches the game EXE so the mod is loaded.
