@@ -18,6 +18,7 @@ Graphics mod (`dragon_gfx.dll`) for **The I of the Dragon**: widescreen, higher 
   - [7 · Resolution and window](#7--resolution-and-window) – [Aspect ratios](#aspect-ratios)
   - [8 · Color correction](#8--color-correction)
   - [9 · Screenshots](#9--screenshots)
+  - [10 · Shadows per type](#10--shadows-per-type)
 - [Files](#files) · [How it is loaded](#how-it-is-loaded)
 - [Build](#build) · [Changelog](#changelog) · [License](#license)
 
@@ -215,6 +216,8 @@ The original HUD has a fixed pixel size and gets tiny on high resolutions. The H
 | Coordinates | Show coordinates, text size |
 | Outline | Shows the flight boundary of the area; rotation and expand adjustable |
 | Unexplored map | Show or hide unexplored parts |
+| Map copy | The mod draws the minimap from its own copies of the map images, so the CPU no longer waits for the graphics card (on by default, much higher FPS). Off = original, for comparison |
+| Minimap buffer | Fast (default) or old – the old way makes the CPU wait for the graphics card, only for comparison |
 
 <p align="center"><img src="screenshots/iotd_gfx_menu_minimap.png" alt="Minimap menu" width="600"></p>
 
@@ -286,6 +289,14 @@ Brightness, contrast, color warmth and vignette (dark edges). Takes effect immed
 <p align="center"><img src="screenshots/iotd_gfx_menu_screenshots.png" alt="Screenshots menu with label preview" width="600"></p>
 
 `dragon_gfx-mod/tools/shrink_png.bat` makes the screenshots smaller without any quality loss (double-click, or drag files onto it).
+
+### 10 · Shadows per type
+Character shadows are the biggest GPU cost of the game: every shadow caster is rendered into its own shadow texture and blurred. This menu sets the highest shadow resolution per type, e.g. dragon 4096 and civilians 128.
+
+| Option | Description |
+|---|---|
+| Dragon, creatures, lairs, civilians, humans/city | STD (by distance as in the game), 4096 … 128 (at most this size, smaller further away), or simple (no texture shadow). The number in brackets is how many casters of that type are in view |
+| Shadow steps | Number of shadow sizes the game creates (3 – 6). With 6 there are also 512, 256 and 128 – needed for small values. Restart needed |
 
 ## Files
 | File | Purpose |

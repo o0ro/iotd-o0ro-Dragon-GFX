@@ -2,6 +2,27 @@
 
 All notable changes to `dragon_gfx.dll`. Versions up to v45 were counted as v1, v2, …; from v0.45 on the version is shown as v0.XX.
 
+## v0.98 – 2026-12-01
+- NetWing panel: when netwing.dll (multiplayer mod) is loaded, its overlay text (role, ping, event log) is drawn at the top centre during play. No effect without netwing.dll.
+
+## v0.97 – 2026-12-01
+- Fix: if only `dragon_gfx.dll` was copied into the game folder, the folder `dragon_gfx-mod` was missing and no setting could be saved (everything was back to default after a restart). The mod now creates the folder itself. If it still cannot write there (e.g. no write permission), the menu shows "SETTINGS CANNOT BE SAVED".
+
+## v0.96 – 2026-12-01
+- Minimap performance: the game rewrites the minimap images every frame, and drawing them made the CPU wait for the graphics card (minimap off was about +25 FPS). The mod now copies the images into a ring of its own video textures and draws those instead, so nothing waits. Switch **Map copy** in the minimap menu (`[Minimap] TexCopy`, on by default) for comparison.
+- The map update slider from v0.95 is removed again (a lower rate only made the map flicker).
+- The mouse cursor is no longer hidden behind the minimap outline and frame: they are now drawn before the cursor.
+
+## v0.95 – 2026-12-01
+- Minimap menu: new slider **Map update** (every frame / 30 / 20 / 10 / 5 / 2 / 1 per second). The game rewrites the minimap images every frame, and each time the CPU has to wait for the graphics card. A lower rate gives more FPS; icons and position still move smoothly, only revealing the map is delayed. INI `[Minimap] UpdateHz` (0 = every frame, default).
+
+## v0.94 – 2026-12-01
+- New submenu **Shadows per type**: highest shadow resolution separately for dragon, creatures, lairs, civilians and humans/city (STD = by distance as in the game, 4096 … 128, or simple). Takes effect immediately; the menu shows how many shadow casters of each type are in view. INI section `[Shadows]`.
+- **Shadow steps** (game setting `LODs`, 3 – 6): with 6 the game also creates 512/256/128 shadow sizes, needed for small values. The distance steps stay as with 3. Restart needed.
+
+## v0.93 – 2026-12-01
+- Performance fix: the moved/scaled minimap made the CPU wait for the graphics card on every minimap element (its helper vertex buffer was locked while still in use), so CPU and GPU ran one after the other. With high GPU load (e.g. large shadows) most of the frame time was spent waiting there. The helper buffer is now dynamic and locked with DISCARD. For comparison the MINIMAP menu has a switch **Minimap buffer: fast / old** (`[Minimap] SyncLock`).
+
 ## v0.92 – 2026-11-30
 - Statistics: new line **ADDRESS SPACE used / max MB** – the memory limit of the 32-bit game (4096 MB). If it is full the game crashes (e.g. shadow resolution 8192). Tooltip explains VRAM as used / allowed by Windows.
 

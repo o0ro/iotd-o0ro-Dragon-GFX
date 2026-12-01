@@ -88,7 +88,8 @@ static void scat(char *d, const char *s) { scpy(d + slen(d), s); }
 
 /* --- Paths, log, INI --------------------------------------------------- */
 #define MODDIR "dragon_gfx-mod\\"   /* v45: mod folder in the game directory (formerly grafikmod) */
-#define GFX_VNUM "0.92"   /* shown as v0.XX */
+static int g_nosave;   /* v0.97: mod folder / INI not writable */
+#define GFX_VNUM "0.98"   /* shown as v0.XX */
 #define GFX_VER "v" GFX_VNUM
 static HMODULE g_self;
 static char g_dir[260], g_ini[300], g_log[300];
@@ -149,6 +150,11 @@ static int g_mm_frame, g_mm_corner, g_mm_x = -1, g_mm_y = -1, g_mm_mx, g_mm_my, 
 static int g_mm_act, g_mm_seen; static float g_mm_box[4], g_mm_dx, g_mm_dy, g_mm_sc = 1;   /* v37: g_mm_sc = minimap size (factor around the top-left of the box) */
 #define MMX(x) ((g_mm_box[0] + ((x) - g_mm_box[0]) * g_mm_sc + g_mm_dx))
 #define MMY(y) ((g_mm_box[1] + ((y) - g_mm_box[1]) * g_mm_sc + g_mm_dy))
+static int g_mm_sync;   /* v0.93: 1 = old minimap helper buffer */
+static int g_mmt_on = 1;   /* v0.96: minimap texture copy ring on */
+enum { SHC_DRAGON, SHC_CREATURE, SHC_LAIR, SHC_CIV, SHC_HUMAN, NSHC };   /* v0.94: shadow categories */
+static int g_shc[NSHC];                         /* 0 = standard (by distance), -1 = simplified, otherwise max. resolution */
+static int g_shc_cnt[NSHC + 1], g_shc_seen[NSHC + 1];   /* casters per category: counting / last frame (shown in the menu) */
 static int g_mm_bg, g_mm_bgon = 1, g_mm_q, g_mm_dumped;   /* v30: background opacity %, quad counter, texture dump done (bits) */
 /* v31: outline = flight boundary (boundary from .are, stored in the area object [[app+0x1C]+0x38]: +0x8C count, +0x98 points x,y float) */
 static int g_mm_on = 1, g_mm_koord = 1, g_mm_ksz, g_lang, g_mm_szstep = 5; static const int mmsz_steps[] = { 50, 60, 70, 80, 90, 100, 115, 130, 150, 175, 200 };   /* v37: language 0 DE / 1 EN, minimap size % */
@@ -255,7 +261,9 @@ static void init_paths(void)
     g_dir[i] = 0;                                   /* "...\InstallDir\" */
     scpy(g_ini, g_dir); scat(g_ini, MODDIR "dragon_gfx.ini");
     scpy(g_log, g_dir); scat(g_log, MODDIR "dragon_gfx.log");
-    { HANDLE h = CreateFileA(g_log, 0x40000000, 1, 0, 2 /*CREATE_ALWAYS*/, 0x80, 0); if (h != (HANDLE)-1) CloseHandle(h); }
+    {   /* v0.97: create the mod folder (if only the DLL was copied, the INI could not be written -> settings lost on restart) */
+        char d[300]; scpy(d, g_dir); scat(d, "dragon_gfx-mod"); CreateDirectoryA(d, 0); }
+    { HANDLE h = CreateFileA(g_log, 0x40000000, 1, 0, 2 /*CREATE_ALWAYS*/, 0x80, 0); if (h != (HANDLE)-1) CloseHandle(h); else g_nosave = 1; }
     ini_migrate();   /* v0.71 */
     /* v0.47: debug options, default off */
     g_dbg_log   = GetPrivateProfileIntA("Debug", "Log", 0, g_ini);
@@ -339,6 +347,10 @@ static void init_paths(void)
         { int p = GetPrivateProfileIntA("Minimap", "Size", 100, g_ini); for (g_mm_szstep = NMMSZ - 1; g_mm_szstep > 0 && mmsz_steps[g_mm_szstep] > p; g_mm_szstep--) {} g_mm_sc = mmsz_steps[g_mm_szstep] / 100.0f; }
         g_lang      = GetPrivateProfileIntA("Overlay", "Language", 0, g_ini) ? 1 : 0;
         g_mm_on     = GetPrivateProfileIntA("Minimap", "Show", 1, g_ini) ? 1 : 0;   /* v38: minimap on/off */
+        g_mm_sync   = GetPrivateProfileIntA("Minimap", "SyncLock", 0, g_ini) ? 1 : 0;   /* v0.93: 1 = old helper buffer (CPU waits for the GPU) */
+        { static const char *k[NSHC] = { "Dragon", "Creatures", "Lairs", "Civilians", "Humans" }; int j;   /* v0.94: shadow resolution per type */
+          for (j = 0; j < NSHC; j++) g_shc[j] = (int)GetPrivateProfileIntA("Shadows", k[j], 0, g_ini); }
+        g_mmt_on    = GetPrivateProfileIntA("Minimap", "TexCopy", 1, g_ini) ? 1 : 0;   /* v0.96: minimap texture copy ring */
         g_mm_koord  = GetPrivateProfileIntA("Minimap", "Coordinates", 1, g_ini) ? 1 : 0;   /* v39: coordinates below the minimap */
         g_mm_ksz    = GetPrivateProfileIntA("Minimap", "CoordSize", 0, g_ini); if (g_mm_ksz < 0 || g_mm_ksz > 8) g_mm_ksz = 0;   /* v40: 0 = same as menu */
         for (g_mm_kstep = NKPLUS - 1; g_mm_kstep > 0 && kplus_steps[g_mm_kstep] > g_mm_kplus; g_mm_kstep--) ;
@@ -460,6 +472,119 @@ static void install_land_patch(void)
     p[0] = 0xD8; p[1] = 0x0D; *(DWORD *)(p + 2) = (DWORD)&g_land_k;      /* fmul dword ptr [g_land_k] */
     VirtualProtect(p, 6, op, &op);
     g_land_ok = 1; logw("Gelaende-Patch aktiv (0x573215)");
+}
+/* v0.94: shadow resolution per type. 0x473800(shadowObj) computes the shadow level floor(dist * LODs / FastShadowDistance)
+   and stores it at 0x47387E in [obj+0xB8] (level n = TextureSize >> n, >= LODs = simplified shadow). The patch calls
+   dg_sh_level first: level mapped back to the 3-step distance grid (so more LODs only add smaller sizes), then raised
+   to the minimum level of the owner's category. shadowObj+0x9C = owner E (vtable 0x61D140, type +0xB8, side +0x120:
+   1 player, 2 civilian, 3 monster, 4 human); lair if [desc+0x80] != 0, desc = [[[App+0x4C]+0xC] + type*4]. */
+static int shc_cat(const BYTE *E)
+{
+    const BYTE *app = *(const BYTE **)0x65AF70, *tm, *desc = 0; int side, type, n;
+    if (!E || *(const DWORD *)E != 0x61D140) return NSHC;
+    side = *(const int *)(E + 0x120); type = *(const int *)(E + 0xB8);
+    if (app && (tm = *(const BYTE **)(app + 0x4C)) && (n = *(const int *)tm) > 0 && type >= 0 && type < n && *(BYTE *const *)(tm + 0xC))
+        desc = (*(const BYTE *const *const *)(tm + 0xC))[type];
+    if (desc && *(void *const *)(desc + 0x80)) return SHC_LAIR;
+    return side == 1 ? SHC_DRAGON : side == 2 ? SHC_CIV : side == 3 ? SHC_CREATURE : side == 4 ? SHC_HUMAN : NSHC;
+}
+int dg_sh_level(int lvl, BYTE *obj) __asm__("_dg_sh_level");
+int dg_sh_level(int lvl, BYTE *obj)
+{
+    const BYTE *app = *(const BYTE **)0x65AF70, *mr; int lods, ts, eff, c, m, r;
+    if (!app || !(mr = *(const BYTE **)(app + 0x48))) return lvl;
+    lods = *(const int *)(mr + 0x2B0); ts = *(const int *)(mr + 0x2B8);
+    if (lods <= 0) return lvl;
+    eff = lvl >= lods ? lods : lods > 3 ? lvl * 3 / lods : lvl;   /* same distance steps as with 3 LODs */
+    c = shc_cat(*(BYTE **)(obj + 0x9C)); g_shc_cnt[c]++;
+    if (c >= NSHC || !(r = g_shc[c]) || eff >= lods) return eff;
+    if (r < 0) return lods;                                      /* simplified shadow */
+    for (m = 0; m < lods - 1 && (ts >> m) > r; m++) {}           /* minimum level = largest size <= r (or the smallest one) */
+    return eff > m ? eff : m;
+}
+void dg_sh_stub(void) __asm__("_dg_sh_stub");
+__asm__(".text\n.globl _dg_sh_stub\n_dg_sh_stub:\n"
+        "  pushl %ecx\n  pushl %edx\n  pushl %edi\n  pushl %eax\n  call _dg_sh_level\n  addl $8, %esp\n"
+        "  popl %edx\n  popl %ecx\n  movl %eax, 0xB8(%edi)\n  ret\n");
+static void install_shc_patch(void)
+{
+    static const BYTE orig[6] = { 0x89, 0x87, 0xB8, 0x00, 0x00, 0x00 };   /* mov [edi+0xB8], eax */
+    BYTE *p = (BYTE *)0x47387E; DWORD op; int i;
+    for (i = 0; i < 6; i++) if (p[i] != orig[i]) { logw("FEHLER: Bytes bei 0x47387E unerwartet, Schatten je Typ aus"); return; }
+    VirtualProtect(p, 6, 0x40, &op);
+    p[0] = 0xE8; *(DWORD *)(p + 1) = (DWORD)dg_sh_stub - (DWORD)(p + 5); p[5] = 0x90;
+    VirtualProtect(p, 6, op, &op);
+    logw("Schatten-je-Typ-Patch aktiv (0x47387E)");
+}
+/* v0.96: minimap texture copy ring. The HUD update calls 0x4EFD00 every frame (call at 0x4F6FEC); it rewrites the two
+   minimap textures (MANAGED, entry = [hud+0x54A8] + [hud+0x54B4]*0x54, textures +0x1C / +0x38) with LockRect. Drawing a
+   changed MANAGED texture makes the runtime upload it, and the CPU waits for the GPU (minimap off = +25 FPS).
+   Now: after the update the content is read (LockRect READONLY on the system copy, no wait), copied into a SYSTEMMEM
+   stage and sent with UpdateTexture into the next of 3 DEFAULT textures (last used 3 frames ago -> no wait).
+   hk_STex binds that copy instead of the original, so the original is never uploaded. [Minimap] TexCopy (1 = on). */
+static void *g_dev3d;
+typedef struct { void *src, *stage, *ring[3]; UINT w, h, fmt, lv; int cur, bad; } MMT;
+static MMT g_mmt[2]; static int g_mmt_ok;
+typedef HRESULT (WINAPI *PFN_CTEX)(void*, UINT, UINT, UINT, DWORD, DWORD, DWORD, void**);
+typedef HRESULT (WINAPI *PFN_LRECT)(void*, UINT, int*, const void*, DWORD);
+static void mmt_free(MMT *m)
+{
+    int i; if (m->stage) ((PFN_v)VT(m->stage)[2])(m->stage);
+    for (i = 0; i < 3; i++) if (m->ring[i]) ((PFN_v)VT(m->ring[i])[2])(m->ring[i]);
+    memset(m, 0, sizeof(*m));
+}
+static void mmt_release_all(void) { mmt_free(&g_mmt[0]); mmt_free(&g_mmt[1]); }
+static void *mmt_cur(void *t)   /* copy to bind instead of t (or t itself) */
+{
+    int i; if (!t || !g_mmt_on) return t;
+    for (i = 0; i < 2; i++) if (g_mmt[i].src == t && !g_mmt[i].bad && g_mmt[i].ring[g_mmt[i].cur]) return g_mmt[i].ring[g_mmt[i].cur];
+    return t;
+}
+static void mmt_update(MMT *m, void *src)
+{
+    DWORD sd[8]; UINT L, y, bpp, rows, rb; int i, ls[2], ld[2], nx;
+    if (!src || !g_dev3d) return;
+    if (src != m->src) { mmt_free(m); m->src = src; }
+    if (m->bad) return;
+    if (!m->stage) {
+        if (((HRESULT (WINAPI *)(void*, UINT, DWORD*))VT(src)[14])(src, 0, sd) < 0 || sd[3] != 1 /*MANAGED*/) { m->bad = 1; return; }
+        m->fmt = sd[0]; m->w = sd[6]; m->h = sd[7]; m->lv = ((DWORD (WINAPI *)(void*))VT(src)[13])(src);
+        bpp = m->fmt == 21 || m->fmt == 22 ? 4 : m->fmt == 23 || m->fmt == 24 || m->fmt == 25 || m->fmt == 26 ? 2 : 0;
+        if (!bpp || !m->lv || m->lv > 12) { m->bad = 1; logw("Minimap-Kopie: Texturformat nicht unterstuetzt -> Original"); return; }
+        if (((PFN_CTEX)VT(g_dev3d)[20])(g_dev3d, m->w, m->h, m->lv, 0, m->fmt, 2 /*SYSTEMMEM*/, &m->stage) < 0) { m->stage = 0; m->bad = 1; return; }
+        for (i = 0; i < 3; i++) if (((PFN_CTEX)VT(g_dev3d)[20])(g_dev3d, m->w, m->h, m->lv, 0, m->fmt, 0 /*DEFAULT*/, &m->ring[i]) < 0) {
+            m->ring[i] = 0; m->bad = 1; logw("Minimap-Kopie: Textur nicht anlegbar -> Original"); return; }
+        { char b[96]; wsprintfA(b, "Minimap-Kopie aktiv: %ux%u Format %u, %u Stufen", m->w, m->h, m->fmt, m->lv); logw(b); }
+    }
+    bpp = m->fmt == 21 || m->fmt == 22 ? 4 : 2;
+    for (L = 0; L < m->lv; L++) {
+        rows = m->h >> L; rb = (m->w >> L) * bpp; if (!rows) rows = 1; if (!rb) rb = bpp;
+        if (((PFN_LRECT)VT(src)[16])(src, L, ls, 0, 0x10 /*READONLY*/) < 0) { m->bad = 1; return; }
+        if (((PFN_LRECT)VT(m->stage)[16])(m->stage, L, ld, 0, 0) < 0) { ((HRESULT (WINAPI *)(void*, UINT))VT(src)[17])(src, L); m->bad = 1; return; }
+        for (y = 0; y < rows; y++) memcpy((BYTE *)ld[1] + y * ld[0], (const BYTE *)ls[1] + y * ls[0], rb);
+        ((HRESULT (WINAPI *)(void*, UINT))VT(m->stage)[17])(m->stage, L); ((HRESULT (WINAPI *)(void*, UINT))VT(src)[17])(src, L);
+    }
+    nx = (m->cur + 1) % 3;
+    if (((HRESULT (WINAPI *)(void*, void*, void*))VT(g_dev3d)[29])(g_dev3d, m->stage, m->ring[nx]) >= 0) m->cur = nx;
+}
+static void __thiscall dg_mm_upd(void *self)
+{
+    BYTE *e; int idx;
+    ((void (__thiscall *)(void *))0x4EFD00)(self);   /* original update (every frame) */
+    if (!g_mmt_on || !self || !*(BYTE **)((BYTE *)self + 0x54A8) || (idx = *(int *)((BYTE *)self + 0x54B4)) < 0) return;
+    e = *(BYTE **)((BYTE *)self + 0x54A8) + idx * 0x54;
+    mmt_update(&g_mmt[0], *(void **)(e + 0x1C));
+    mmt_update(&g_mmt[1], *(void **)(e + 0x38));
+}
+static void install_mmupd_patch(void)
+{
+    static const BYTE orig[5] = { 0xE8, 0x0F, 0x8D, 0xFF, 0xFF };   /* call 0x4EFD00 */
+    BYTE *p = (BYTE *)0x4F6FEC; DWORD op; int i;
+    for (i = 0; i < 5; i++) if (p[i] != orig[i]) { logw("FEHLER: Bytes bei 0x4F6FEC unerwartet, Minimap-Kopie aus"); return; }
+    VirtualProtect(p, 5, 0x40, &op);
+    *(DWORD *)(p + 1) = (DWORD)dg_mm_upd - (DWORD)(p + 5);
+    VirtualProtect(p, 5, op, &op);
+    g_mmt_ok = 1; logw("Minimap-Kopie-Hook aktiv (0x4F6FEC)");
 }
 /* v0.65: the renderer's FarPlane(+0x129C)/ObjectsFarPlane(+0x12A0) were 1000/900 in game despite registry 6000
    (SetProjection writes its far argument to +0x129C, loading 0x4B4780 sets both). With FullTerrain the
@@ -1167,7 +1292,7 @@ static HRESULT WINAPI hk_VBUnlock(void *vb)
 
 /* --- Device hooks -------------------------------------------------------- */
 static HRESULT WINAPI hk_SVS(void *d, DWORD h) { g_fvf = h; return o_SVS(d, h); }
-static HRESULT WINAPI hk_STex(void *d, DWORD st, void *t) { g_st_tex++; if (!st) g_tex0 = t; return o_STex(d, st, t); }
+static HRESULT WINAPI hk_STex(void *d, DWORD st, void *t) { g_st_tex++; t = mmt_cur(t); if (!st) g_tex0 = t; return o_STex(d, st, t); }   /* v0.96: minimap copy */
 static void mod_name(DWORD a, char *out, int max);
 static HRESULT WINAPI hk_SVP(void *d, const DWORD *vp)
 {
@@ -1284,19 +1409,29 @@ static HRESULT WINAPI hk_DP(void *d, DWORD pt, UINT sv, UINT pc)
 /* v29 minimap: first square RHW quad (150-400 px, right half) = map; following draws with their centre
    inside the map box (+24) = markers. Moving: copy vertices into a helper VB of the same layout, offset, scale. */
 static void rect(float x, float y, float w, float h, DWORD c);
-typedef struct { void *src, *scr; UINT size; } MMS;
+/* v0.93: the helper VB was locked with flags 0 right after the previous minimap quad was drawn from it -> the CPU waited
+   for the GPU to finish the whole frame so far (shadows etc.) on every minimap draw, CPU and GPU ran one after the other.
+   Now DYNAMIC|WRITEONLY in the DEFAULT pool and locked with DISCARD (fresh memory per lock, no wait).
+   g_mm_sync = 1: old behaviour (for comparison in game, INI [Minimap] SyncLock). */
+typedef struct { void *src, *scr; UINT size; int dyn, isdyn; } MMS;   /* dyn = mode it was made for, isdyn = really dynamic */
 static MMS g_mms[8];
 static void *mm_scratch(VBS *e)
 {
-    int i; DWORD d[6];
-    for (i = 0; i < 8; i++) if (g_mms[i].src == e->vb && g_mms[i].scr && g_mms[i].size == e->size) return g_mms[i].scr;
+    int i, dyn = !g_mm_sync; DWORD d[6];
+    for (i = 0; i < 8; i++) if (g_mms[i].src == e->vb && g_mms[i].scr && g_mms[i].size == e->size && g_mms[i].dyn == dyn) return g_mms[i].scr;
     for (i = 0; i < 8; i++) if (!g_mms[i].src || g_mms[i].src == e->vb) break;
     if (i == 8) { i = 0; }
     if (g_mms[i].scr) { void *t = g_mms[i].scr; g_mms[i].scr = 0; ((PFN_v)VT(t)[2])(t); }
-    if (((PFN_vp)VT(e->vb)[13])(e->vb, d) < 0 || o_CVB(g_dev3d, d[4], d[2], d[5], d[3], &g_mms[i].scr) < 0) { g_mms[i].scr = 0; g_mms[i].src = 0; return 0; }
-    g_mms[i].src = e->vb; g_mms[i].size = e->size;
+    if (((PFN_vp)VT(e->vb)[13])(e->vb, d) < 0) { g_mms[i].src = 0; return 0; }
+    if (dyn && o_CVB(g_dev3d, d[4], (d[2] & ~0x200u) | 0x208 /*DYNAMIC|WRITEONLY*/, d[5], 0 /*DEFAULT*/, &g_mms[i].scr) < 0) {
+        static int ln; if (!ln++) logw("Minimap: dynamischer Hilfspuffer nicht moeglich -> alter Puffer");
+        dyn = 0; }
+    if (!dyn && o_CVB(g_dev3d, d[4], d[2], d[5], d[3], &g_mms[i].scr) < 0) { g_mms[i].scr = 0; g_mms[i].src = 0; return 0; }
+    g_mms[i].src = e->vb; g_mms[i].size = e->size; g_mms[i].dyn = !g_mm_sync; g_mms[i].isdyn = dyn;   /* fallback keeps the mode tag so it is not recreated every frame */
     return g_mms[i].scr;
 }
+static DWORD mm_lockfl(VBS *e) { int i; for (i = 0; i < 8; i++) if (g_mms[i].src == e->vb && g_mms[i].scr) break;
+    return i < 8 && g_mms[i].isdyn ? 0x2000 /*DISCARD*/ : 0; }
 static void mm_release_all(void) { int i; for (i = 0; i < 8; i++) if (g_mms[i].scr) { void *t = g_mms[i].scr; g_mms[i].scr = 0; g_mms[i].src = 0; ((PFN_v)VT(t)[2])(t); } }
 /* v30: minimap texture (stage 0) saved once as TGA to grafikmod\minimap_tex<n>.tga + state to the log */
 static BYTE g_mm_row[4096];
@@ -1466,7 +1601,7 @@ static int mm_draw(void *d, DWORD pt, UINT mi, UINT nv, UINT si, UINT pc, HRESUL
                 *hr = mk_draw(d, e->sh + a, st); return 1;
             }
         }
-        if (!(scr = mm_scratch(e)) || o_VBLock(scr, a, nv * st, &p, 0) < 0) return 0;
+        if (!(scr = mm_scratch(e)) || o_VBLock(scr, a, nv * st, &p, mm_lockfl(e)) < 0) return 0;   /* v0.93: DISCARD */
         memcpy(p, e->sh + a, nv * st);
         for (i = 0; i < nv; i++) { float *q = (float *)(p + i * st);
             q[0] = (MMX(q[0]) * g_st_c + g_st_o) * g_sx; q[1] = MMY(q[1]) * g_sy; }
@@ -1599,12 +1734,24 @@ static void tgt_diag(void)
     if (o) for (i = 0; i < 32; i++) { wsprintfA(t, " %08X", ((const DWORD *)o)[i]); scat(b, t); }
     capw(b);
 }
+/* v0.96: the game draws the mouse cursor last via the quad function 0x4E63E5 <- 0x4E45AF <- 0x4CFF33 (cursor) / 0x4D006F (dot).
+   The minimap outline/frame/coordinates are drawn right before it, so the cursor stays on top. */
+static int g_mm_mid; static void draw_overlay(void *dev, int mid);
+static __attribute__((noinline)) int mm_cursor_chain(void)
+{
+    volatile DWORD mark = 0; DWORD *sp = (DWORD *)&mark, *end = sp + 1024; int k = 0;
+    for (; sp < end && k < 6; sp++) if (is_retaddr(*sp)) { if (*sp == 0x4CFF33 || *sp == 0x4D006F) return 1; k++; }
+    return 0;
+}
 static HRESULT WINAPI hk_DIP(void *d, DWORD pt, UINT mi, UINT nv, UINT si, UINT pc)
 {
     g_st_draw++; g_st_prim += pc;
     void *t; HRESULT hr;
     query_state(d);
     if (g_capturing && !g_in_overlay && (DWORD)__builtin_return_address(0) == 0x459308) tgt_diag();   /* v0.63 */
+    if (!g_mm_mid && !g_in_overlay && g_rt_bb && (DWORD)__builtin_return_address(0) == 0x4E63E5 && g_mm_seen && g_mm_on
+        && (g_mm_frame || g_mm_kontur || g_mm_koord) && g_menu_a < 0.5f && !g_photo && IS_RHW() && mm_cursor_chain()) {
+        g_mm_mid = 1; draw_overlay(d, 1); query_state(d); }   /* v0.96 */
     if (HUD_SKIP() || TGT_SKIP()) { if (g_capturing && !g_in_overlay) cap_draw("SKIP-DIP", pt, nv, 0, 0, 0); return 0; } t = draw_twin();
     if (g_capturing && !g_in_overlay) {
         cap_draw(t ? "DIP*" : "DIP", pt, nv, 0, 0, 0);
@@ -2237,6 +2384,23 @@ static void tip_box(int x0, int y0, int w, int h, int s, const char *tip)   /* v
     text_wrap(x0 + pad, ty + pad, maxc, tl, tip, 0xFFF0F0F0, 1);
 }
 static void dbg_set_auto(int on); static void vk_name(int vk, char *out, int n);
+/* v0.94: Graphics\Shadows\LODs (number of shadow sizes, read by the game at start) */
+static int shc_lods_get(void)
+{
+    HANDLE k; char buf[32]; DWORD type, sz = sizeof(buf) - 1, dw; int v = 3;
+    if (RegOpenKeyExA((HANDLE)0x80000001, "Software\\Primal\\Dragon\\Graphics\\Shadows", 0, 0x20019, &k) != 0) return v;
+    if (RegQueryValueExA(k, "LODs", 0, &type, (BYTE *)buf, &sz) == 0) {
+        if (type == 4) { memcpy(&dw, buf, 4); v = (int)dw; } else { buf[sz < sizeof(buf) ? sz : sizeof(buf) - 1] = 0; v = (int)(fixnum(buf) / 1000); } }
+    RegCloseKey(k); return v;
+}
+static void shc_lods_set(int v)
+{
+    HANDLE k; DWORD disp; char b[16];
+    if (RegCreateKeyExA((HANDLE)0x80000001, "Software\\Primal\\Dragon\\Graphics\\Shadows", 0, 0, 0, 0x20006, 0, &k, &disp) != 0) return;
+    wsprintfA(b, "%d", v); RegSetValueExA(k, "LODs", 0, 1, b, slen(b) + 1); RegCloseKey(k);
+}
+static int shc_lods_now(void) { const BYTE *app = *(const BYTE **)0x65AF70, *mr; return app && (mr = *(const BYTE **)(app + 0x48)) ? *(const int *)(mr + 0x2B0) : 0; }
+static int shc_ts_now(void) { const BYTE *app = *(const BYTE **)0x65AF70, *mr; return app && (mr = *(const BYTE **)(app + 0x48)) ? *(const int *)(mr + 0x2B8) : 0; }
 static void res_sel_wh(int i, int *w, int *h)   /* v0.70: resolution for a list slot (0 = desktop, NRES = custom from the INI) */
 { if (i >= NRES) { *w = g_res_cw; *h = g_res_ch; } else if (i <= 0) { *w = GetSystemMetrics(0); *h = GetSystemMetrics(1); } else { *w = res_list[i][0]; *h = res_list[i][1]; } }
 static void ui(int s)
@@ -2281,6 +2445,7 @@ static void ui(int s)
     }
     y += lh + 2 * s;
 
+    if (g_nosave) { text(x0 + pad, y, TR("SPEICHERN NICHT MOEGLICH", "SETTINGS CANNOT BE SAVED"), 0xFFFF6040); y += lh; }   /* v0.97: mod folder not writable */
     wsprintfA(l, "FPS %d.%d  (%d.%d MS)", g_fps10 / 10, g_fps10 % 10, g_ms10 / 10, g_ms10 % 10);
     text(x0 + pad, y, l, 0xFFFFFFFF); y += lh;
     wsprintfA(l, TR("AUFLOESUNG %dX%d (%d.%02d:1)", "RESOLUTION %dX%d (%d.%02d:1)"), g_bbw, g_bbh, a100 / 100, a100 % 100);
@@ -2522,6 +2687,35 @@ static void ui(int s)
         SUBEND();
     }
 
+    /* --- 10: shadow resolution per type (v0.94) --- */
+    SUBHDR(10, "SCHATTEN JE TYP", "SHADOWS PER TYPE", "HOECHSTE SCHATTEN-AUFLOESUNG GETRENNT FUER DRACHE, KREATUREN, HOEHLEN, ZIVILISTEN UND MENSCHEN/STADT. SPART VIEL GRAFIKLEISTUNG, Z.B. DRACHE 4096, ZIVILISTEN 128. WIRKT SOFORT.",
+           "HIGHEST SHADOW RESOLUTION SEPARATELY FOR DRAGON, CREATURES, LAIRS, CIVILIANS AND HUMANS/CITY. SAVES A LOT OF GPU POWER, E.G. DRAGON 4096, CIVILIANS 128. TAKES EFFECT IMMEDIATELY.");
+    if (g_sub == 10) {
+        static const char *nde[NSHC] = { "DRACHE", "KREATUREN", "HOEHLEN", "ZIVILISTEN", "MENSCHEN/STADT" };
+        static const char *nen[NSHC] = { "DRAGON", "CREATURES", "LAIRS", "CIVILIANS", "HUMANS/CITY" };
+        static const char *key[NSHC] = { "Dragon", "Creatures", "Lairs", "Civilians", "Humans" };
+        static const int cyc[8] = { 0, 4096, 2048, 1024, 512, 256, 128, -1 };
+        int j, ts = shc_ts_now(), ln = shc_lods_now(), lr = shc_lods_get(); char v[16];
+        for (j = 0; j < NSHC; j++) {
+            int r = g_shc[j], k;
+            if (!r) wsprintfA(v, "STD"); else if (r < 0) wsprintfA(v, TR("EINFACH", "SIMPLE")); else wsprintfA(v, "%d", r);
+            wsprintfA(l, "%s: %s (%d)", TR(nde[j], nen[j]), v, g_shc_seen[j]);
+            if (button(ix, y, iw, bh, l, s)) {
+                for (k = 0; k < 8 && cyc[k] != r; k++) {}
+                g_shc[j] = cyc[(k + 1) % 8]; save_ini_int("Shadows", key[j], g_shc[j]); }
+            ROWTIP(y, bh, "KLICK = NAECHSTER WERT: STD (NACH ENTFERNUNG WIE IM SPIEL), 4096 ... 128 (HOECHSTENS DIESE AUFLOESUNG, WEITER WEG WIRD SIE WIE GEWOHNT KLEINER), EINFACH (KEIN TEXTUR-SCHATTEN). DIE ZAHL IN KLAMMERN = SCHATTENWERFER DIESES TYPS IM BILD. KLEINER ALS DIE KLEINSTE SCHATTENSTUFE GEHT NICHT (SIEHE UNTEN).",
+                          "CLICK = NEXT VALUE: STD (BY DISTANCE AS IN THE GAME), 4096 ... 128 (AT MOST THIS RESOLUTION, FURTHER AWAY IT GETS SMALLER AS USUAL), SIMPLE (NO TEXTURE SHADOW). THE NUMBER IN BRACKETS = SHADOW CASTERS OF THIS TYPE IN VIEW. SMALLER THAN THE SMALLEST SHADOW STEP IS NOT POSSIBLE (SEE BELOW).");
+            y += lh + 4 * s;
+        }
+        wsprintfA(l, TR("SCHATTENSTUFEN: %d%s", "SHADOW STEPS: %d%s"), lr, ln && lr != ln ? TR(" -> NEUSTART", " -> RESTART") : "");
+        if (button(ix, y, iw, bh, l, s)) { lr = lr >= 6 ? 3 : lr < 3 ? 3 : lr + 1; shc_lods_set(lr); }
+        ROWTIP(y, bh, "ANZAHL DER SCHATTEN-GROESSEN, DIE DAS SPIEL BEIM START ANLEGT (STD. 3: Z.B. 4096, 2048, 1024). MIT 6 GIBT ES AUCH 512, 256, 128 - NOETIG, DAMIT KLEINE WERTE OBEN WIRKEN. KOSTET KAUM SPEICHER. WIRKT NACH NEUSTART.",
+                      "NUMBER OF SHADOW SIZES THE GAME CREATES AT START (DEFAULT 3: E.G. 4096, 2048, 1024). WITH 6 THERE ARE ALSO 512, 256, 128 - NEEDED FOR SMALL VALUES ABOVE. COSTS LITTLE MEMORY. TAKES EFFECT AFTER A RESTART.");
+        y += lh + 4 * s;
+        if (ts > 0 && ln > 0) { wsprintfA(l, TR("JETZT: %d BIS %d", "NOW: %d TO %d"), ts, ts >> (ln - 1)); text(ix, y, l, 0xFF909090); y += lh + 4 * s; }
+        SUBEND();
+    }
+
     /* --- 4: Minimap (v35/v37) --- */
     SUBHDR(4, "MINIMAP", "MINIMAP", "EINSTELLUNGEN FUER DIE MINIMAP (POSITION, GROESSE, KOORDINATEN, FLUGBEGRENZUNG).", "MINIMAP SETTINGS (POSITION, SIZE, COORDINATES, FLIGHT BOUNDARY).");
     g_mmenu = g_sub == 4;
@@ -2550,6 +2744,12 @@ static void ui(int s)
         y += lh + 2 * s;
         ROWTIP(ry, y - ry, "VERKLEINERT ODER VERGROESSERT DIE GANZE MINIMAP SAMT SYMBOLEN, KONTUR UND MASKE.",
                            "SHRINKS OR ENLARGES THE WHOLE MINIMAP INCLUDING ICONS, OUTLINE AND MASK.");
+        /* v0.96: minimap texture copy ring on/off (for comparison) */
+        wsprintfA(l, TR("KARTEN-KOPIE: %s%s", "MAP COPY: %s%s"), ON_OFF(g_mmt_on), g_mmt_ok ? "" : " (!)");
+        if (button(ix, y, iw, bh, l, s)) { g_mmt_on = !g_mmt_on; save_ini_int("Minimap", "TexCopy", g_mmt_on); }
+        ROWTIP(y, bh, "AN = DIE MOD ZEICHNET DIE MINIMAP AUS EIGENEN KOPIEN DER KARTENBILDER. DAS SPIEL SCHREIBT SIE JEDES BILD NEU, UND BEIM ZEICHNEN DES ORIGINALS MUSS DIE CPU AUF DIE GRAFIKKARTE WARTEN - DAS KOSTET VIELE FPS. AUS = WIE IM ORIGINAL (ZUM VERGLEICHEN).",
+                      "ON = THE MOD DRAWS THE MINIMAP FROM ITS OWN COPIES OF THE MAP IMAGES. THE GAME REWRITES THEM EVERY FRAME, AND DRAWING THE ORIGINAL MAKES THE CPU WAIT FOR THE GRAPHICS CARD - THAT COSTS MANY FPS. OFF = AS IN THE ORIGINAL (FOR COMPARISON).");
+        y += lh + 4 * s;
         wsprintfA(l, TR("KOORDINATEN: %s", "COORDINATES: %s"), ON_OFF(g_mm_koord));
         if (button(ix, y, iw, bh, l, s)) { g_mm_koord = !g_mm_koord; save_ini_int("Minimap", "Coordinates", g_mm_koord); }
         ROWTIP(y, bh, "ZEIGT DEINE POSITION (X, Y UND HOEHE H IN SPIELEINHEITEN) UNTER DER MINIMAP AN.",
@@ -2568,6 +2768,11 @@ static void ui(int s)
         if (button(ix, y, iw, bh, l, s)) { g_mm_kontur = !g_mm_kontur; save_ini_int("Minimap", "Outline", g_mm_kontur); }
         ROWTIP(y, bh, "ZEICHNET DIE FLUGBEGRENZUNG DES GEBIETS ALS LINIE AUF DIE MINIMAP.",
                       "DRAWS THE AREA'S FLIGHT BOUNDARY AS A LINE ON THE MINIMAP.");
+        y += lh + 4 * s;   /* v0.93: helper buffer mode, to compare in game */
+        wsprintfA(l, TR("MINIMAP-PUFFER: %s", "MINIMAP BUFFER: %s"), g_mm_sync ? TR("ALT (WARTET)", "OLD (WAITS)") : TR("SCHNELL", "FAST"));
+        if (button(ix, y, iw, bh, l, s)) { g_mm_sync = !g_mm_sync; save_ini_int("Minimap", "SyncLock", g_mm_sync); }
+        ROWTIP(y, bh, "SCHNELL = DIE VERSCHOBENE MINIMAP WIRD OHNE WARTEN AUF DIE GRAFIKKARTE GEZEICHNET. ALT = WIE BIS V0.92: JEDES MINIMAP-ELEMENT LAESST DIE CPU WARTEN, BIS DIE GRAFIKKARTE DAS BILD BIS DAHIN FERTIG HAT - BEI HOHER GPU-LAST (Z.B. GROSSE SCHATTEN) WENIGER FPS. NUR ZUM VERGLEICHEN.",
+                      "FAST = THE MOVED MINIMAP IS DRAWN WITHOUT WAITING FOR THE GRAPHICS CARD. OLD = AS UP TO V0.92: EVERY MINIMAP ELEMENT MAKES THE CPU WAIT UNTIL THE GRAPHICS CARD HAS FINISHED THE FRAME SO FAR - FEWER FPS WITH HIGH GPU LOAD (E.G. LARGE SHADOWS). ONLY FOR COMPARISON.");
         y += lh + 4 * s;
         wsprintfA(l, TR("VERDECKTE KARTE: %s", "UNEXPLORED MAP: %s"), ON_OFF(g_mm_bgon));
         if (button(ix, y, iw, bh, l, s)) { g_mm_bgon = !g_mm_bgon; save_ini_int("Minimap", "UnexploredMap", g_mm_bgon); }
@@ -2786,6 +2991,25 @@ static void stat_draw(int s, int y)   /* default top left; draggable with the mo
     if (y > g_bbh - bh) y = g_bbh - bh; if (y < 0) y = 0;
     g_stat_box[0] = x; g_stat_box[1] = y; g_stat_box[2] = bw; g_stat_box[3] = bh;
     rect((float)x, (float)y, (float)bw, (float)bh, g_drag == 0x80000 ? 0xD0605020 : 0x90000000);
+    for (i = 0; i < n; i++) text(x + pad, y + pad + i * lh, l[i], i == 0 ? 0xFFFFFFFF : 0xFFE0C080);
+}
+
+/* v0.98: NetWing panel (multiplayer mod). netwing.dll exports
+   int __stdcall NetWing_Overlay(char *buf, int size): '\n'-separated lines, 0 = nothing to show.
+   Drawn top centre with the mod font; no effect when netwing.dll is not loaded. */
+static int (__stdcall *g_nw_fn)(char *, int);
+static int g_nw_tried;
+static void net_draw(int s)
+{
+    char b[1024], *l[16], *p; int n, i, w = 0, pad = 3 * s, lh = 9 * s, x, y = 4 * s, bw, bh;
+    if (!g_nw_tried) { HMODULE m = GetModuleHandleA("netwing.dll"); g_nw_tried = 1;
+        if (m) g_nw_fn = (int (__stdcall *)(char *, int))GetProcAddress(m, "NetWing_Overlay"); }
+    if (!g_nw_fn || g_nw_fn(b, sizeof b) <= 0) return;
+    b[sizeof b - 1] = 0;
+    for (n = 0, p = b; *p && n < 16; ) { l[n++] = p; while (*p && *p != '\n') p++; if (*p) *p++ = 0; }
+    for (i = 0; i < n; i++) { int k = slen(l[i]) * 6 * s; if (k > w) w = k; }
+    bw = w + 2 * pad; bh = n * lh + 2 * pad - 2 * s; x = (g_bbw - bw) / 2;
+    rect((float)x, (float)y, (float)bw, (float)bh, 0x90000000);
     for (i = 0; i < n; i++) text(x + pad, y + pad + i * lh, l[i], i == 0 ? 0xFFFFFFFF : 0xFFE0C080);
 }
 
@@ -3126,13 +3350,14 @@ static void shot_save(void *dev)
     g_fcmsgt = 90;
     VirtualFree(rgb, 0, 0x8000);
 }
-static void draw_overlay(void *dev)
+/* v0.96: g_mm_mid = minimap outline/frame/coordinates already drawn before the mouse cursor this frame */
+static void draw_overlay(void *dev, int mid)   /* mid = 1: only the minimap parts, inside the game scene (before the cursor) */
 {
     DWORD rs_old[NRS], ts_old[4], ts1c, ts1a, vs, ps = 0; void *tex = 0; unsigned i;
 
     DWORD vpo[6], vpf[6]; int vpok;
     g_dev = dev;
-    if (((PFN_v)VT(dev)[D_BeginScene])(dev) < 0) return;
+    if (!mid && ((PFN_v)VT(dev)[D_BeginScene])(dev) < 0) return;
     g_in_overlay = 1;
     vpok = o_GVP && o_SVP && o_GVP(dev, vpo) >= 0;
     if (vpok) { vpf[0] = vpf[1] = 0; vpf[2] = g_bbw; vpf[3] = g_bbh; ((float *)vpf)[4] = 0; ((float *)vpf)[5] = 1; o_SVP(dev, vpf); }
@@ -3155,17 +3380,20 @@ static void draw_overlay(void *dev)
         float cw = g_bbh * g_menu_a, x0 = (g_bbw - cw) * 0.5f;
         if (x0 > 1) { rect(0, 0, x0 + 1, (float)g_bbh + 1, 0xFF000000); rect(x0 + cw, 0, x0 + 1, (float)g_bbh + 1, 0xFF000000); }
     }
-    if (g_cc_on && g_menu_a < 0.5f) cc_draw();   /* v0.79: colour correction first, the mod's own displays stay unchanged */
-    if (g_mm_seen && g_mm_on && (g_mm_frame || g_mm_kontur) && g_menu_a < 0.5f && !g_photo) mm_frame();
-    if (g_mm_seen && g_mm_on && g_mm_koord && g_menu_a < 0.5f && !g_photo) mm_coords();
+    if (g_cc_on && g_menu_a < 0.5f && !mid) cc_draw();   /* v0.79: colour correction first, the mod's own displays stay unchanged */
+    if (g_mm_seen && g_mm_on && (g_mm_frame || g_mm_kontur) && g_menu_a < 0.5f && !g_photo && (mid || !g_mm_mid)) mm_frame();
+    if (g_mm_seen && g_mm_on && g_mm_koord && g_menu_a < 0.5f && !g_photo && (mid || !g_mm_mid)) mm_coords();
+    if (mid) goto done;   /* v0.96 */
     if (g_shot > 0) { if (g_shotlabel) shot_label(); }   /* v0.81: screenshot frames: only the settings label, no menu/displays */
     else {   int hide = HUD_HIDDEN && g_menu_a < 0.5f;   /* v0.48: HUD off -> info bar/graph hidden too (menu stays); v0.79: photo mode too */
         if (g_ftg_on && (!hide || cfg.visible)) ftg_draw(g_s, !cfg.visible && cfg.info ? 15 * g_s : 2 * g_s);
         if (g_stat_on && (!hide || cfg.visible)) stat_draw(g_s, 4 * g_s);   /* v0.68 */
+        if (!hide && g_menu_a < 0.5f) net_draw(g_s);   /* v0.98: NetWing panel (in game only) */
         if (cfg.visible && g_sub == 9 && g_shotlabel) shot_label();   /* v0.86: preview while the SCREENSHOTS menu is open (draggable) */
         if (cfg.visible) ui(g_s);
         else { if (cfg.info && !hide) info_bar(g_s); fc_hud(g_s); }   /* v0.59 */
     }
+done:
     flush();
 
     for (i = 0; i < NRS; i++) ((PFN_uu)VT(dev)[D_SetRenderState])(dev, rs_ids[i], rs_old[i]);
@@ -3177,6 +3405,7 @@ static void draw_overlay(void *dev)
     ((PFN_u)VT(dev)[D_SetVertexShader])(dev, vs);
     if (vpok) o_SVP(dev, vpo);
     g_in_overlay = 0;
+    if (mid) { if (o_SSS && g_ss_vb) o_SSS(dev, 0, g_ss_vb, g_ss_stride); return; }   /* v0.96: DrawPrimitiveUP reset stream 0 */
     if (g_fog_dirty) fog_apply(dev);   /* v0.60 */
     ((PFN_v)VT(dev)[D_EndScene])(dev);
 }
@@ -3292,13 +3521,15 @@ static HRESULT WINAPI hk_Present(void *dev, const void *a, const void *b, HWND w
 {
     static int fc;
     fps_tick(); prof_on_present(); land_update(); stat_tick();   /* v0.64, v0.68 */
+    memcpy(g_shc_seen, g_shc_cnt, sizeof(g_shc_seen)); memset(g_shc_cnt, 0, sizeof(g_shc_cnt));   /* v0.94 */
     if ((++fc & 63) == 0) window_fix();
     if ((fc & 7) == 0) mouse_catch();
     poll_keys();
     if (g_mousemode) read_overlay_mouse();
     fc_tick();   /* v0.59 */
     if (g_capturing) { g_capturing = 0; cap_flush(); }
-    if (g_shot > 0 || cfg.visible || cfg.info || g_ftg_on || g_stat_on || g_cc_on || (g_fc && g_fchud > 0 && g_fchelp) || g_fcmsgt > 0 || (cfg.menubars && g_menu_a > 0.5f) || (g_mm_seen && g_mm_on && (g_mm_frame || g_mm_kontur || g_mm_koord))) draw_overlay(dev);
+    if (g_shot > 0 || cfg.visible || cfg.info || g_ftg_on || g_stat_on || g_cc_on || (g_fc && g_fchud > 0 && g_fchelp) || g_fcmsgt > 0 || (cfg.menubars && g_menu_a > 0.5f) || (g_mm_seen && g_mm_on && (g_mm_frame || g_mm_kontur || g_mm_koord))) draw_overlay(dev, 0);
+    g_mm_mid = 0;   /* v0.96 */
     g_mm_seen = 0; g_mm_act = 0;
     if (g_capreq) { g_capreq = 0; g_capturing = 1; g_caplen = 0; capw("FRAME-AUFZEICHNUNG"); { char b[64]; wsprintfA(b, "menu_a=%d (x1000) spiel=%dx%d", (int)(g_menu_a * 1000), g_gw, g_gh); capw(b); } { char b[64]; int i, n = 0; for (i = 0; i < g_nvbs; i++) if (g_vbs[i].vb) n++; wsprintfA(b, "VB-Eintraege %d/%d  rt_bb=%d bbsurf=%08X", n, g_nvbs, g_rt_bb, (DWORD)g_bbsurf); capw(b); } }
     {
@@ -3347,7 +3578,7 @@ static HRESULT WINAPI hk_Reset(void *dev, void *pp)
     if (p && g_fs_force_win) { p[7] = 1; p[11] = 0; p[12] = 0; }   /* v0.70: fullscreen was not possible */
     if (g_scale_on && p && ow && oh) { g_gw = ow; g_gh = oh; g_sx = (float)cfg.res_w / ow; g_sy = (float)cfg.res_h / oh; p[0] = cfg.res_w; p[1] = cfg.res_h;
         if (!p[7]) p[11] = g_fs_rate > 0 ? (DWORD)g_fs_rate : 0; }
-    twins_release_all(); mm_release_all();
+    twins_release_all(); mm_release_all(); mmt_release_all();   /* v0.96 */
     hr = o_Reset(dev, pp);
     { char b[80]; int i, n = 0; for (i = 0; i < g_nvbs; i++) if (g_vbs[i].vb) n++; wsprintfA(b, "Reset hr=0x%08X (VB-Eintraege %d)", hr, n); logw(b); }
     if (g_scale_on && p && ow && oh) { p[0] = ow; p[1] = oh; if (!g_fs_force_win) p[11] = orate; }
@@ -3750,6 +3981,6 @@ static void prof_on_present(void)   /* from Present: end the startup profile 3 s
 BOOL WINAPI DllMain(HMODULE h, DWORD reason, void *r)
 {
     (void)r;
-    if (reason == 1) { g_self = h; init_paths(); install_setproj_hook(); install_caminit_patch(); install_land_patch(); install_d3dx_fix(); install_shadow_budget(); install_mode_hook(); prof_start_boot(); }
+    if (reason == 1) { g_self = h; init_paths(); install_setproj_hook(); install_caminit_patch(); install_land_patch(); install_shc_patch(); install_mmupd_patch(); install_d3dx_fix(); install_shadow_budget(); install_mode_hook(); prof_start_boot(); }
     return 1;
 }
