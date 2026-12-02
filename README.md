@@ -294,6 +294,8 @@ Records the scene in photo mode and saves it to `dragon_gfx-mod/screenshots`:
 - Format **GIF** (own encoder, 5–30 s at 20 frames/s, 320–960 px wide), **MP4 H.264**, **MP4 H.265** or GIF + MP4. MP4 uses Windows Media Foundation (no extra program), 30 frames/s, 640–2560 px wide or like the game window. Without an H.265 encoder H.264 is used.
 - Optionally every frame as PNG.
 
+<p align="center"><img src="screenshots/iotd_gfx_timelapse_demo.gif" alt="Time-lapse demo"><br><sub>Time-lapse GIF made in photo mode (shown smaller here: 560 px, 10 frames/s)</sub></p>
+
 ### SHADOWS
 Character shadows are the biggest GPU cost of the game: every shadow caster is rendered into its own shadow texture and blurred. This menu sets the highest shadow resolution per type, e.g. dragon 4096 and civilians 128.
 
