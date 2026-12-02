@@ -89,7 +89,7 @@ static void scat(char *d, const char *s) { scpy(d + slen(d), s); }
 /* --- Paths, log, INI --------------------------------------------------- */
 #define MODDIR "dragon_gfx-mod\\"   /* v45: mod folder in the game directory (formerly grafikmod) */
 static int g_nosave;   /* v0.97: mod folder / INI not writable */
-#define GFX_VNUM "1.15"   /* shown as v0.XX */
+#define GFX_VNUM "1.22"   /* shown as v0.XX */
 #define GFX_VER "v" GFX_VNUM
 static HMODULE g_self;
 static char g_dir[260], g_ini[300], g_log[300];
@@ -147,6 +147,10 @@ static const int hud_steps[] = { 0, 100, 125, 150, 175, 200, 225, 250, 300, 350,
 #define NHUD ((int)(sizeof(hud_steps) / sizeof(hud_steps[0])))
 static const int fov_steps[] = { 70, 80, 90, 100, 110, 120, 130, 140 };
 #define NFOV ((int)(sizeof(fov_steps) / sizeof(fov_steps[0])))
+static const int ph_fovp[] = { 40, 50, 60, 70, 80, 90, 100, 110, 120, 130, 140, 150, 160 }, ph_zoom10[] = { 10, 15, 20, 30, 40, 60, 80 };   /* v1.17: photo mode FOV % and zoom x10 */
+#define NPHFOV ((int)(sizeof(ph_fovp) / sizeof(ph_fovp[0])))
+#define NPHZOOM ((int)(sizeof(ph_zoom10) / sizeof(ph_zoom10[0])))
+static int g_ph_fov = 6, g_ph_zoom;   /* v1.17: slider steps (100 %, x1) */
 
 static struct { int visible, key, mousekey, x, y, scale, step, mspeed;
                 int res_on, res_w, res_h, borderless, horplus, fovstep, hudstep, capkey, uipct, menubars, info, mcatch, mode; } cfg;
@@ -310,6 +314,9 @@ static void init_paths(void)
         g_fx_mini = GetPrivateProfileIntA("Color", "Miniature", 4, g_ini); if (g_fx_mini < 0 || g_fx_mini > 10) g_fx_mini = 4;   /* v1.09 */
         g_ph_style = GetPrivateProfileIntA("Photo", "Style", 0, g_ini); g_ph_glow = GetPrivateProfileIntA("Photo", "Glow", 0, g_ini); g_ph_ca = GetPrivateProfileIntA("Photo", "Fringe", 0, g_ini);   /* v1.10 */
         g_ph_grain = GetPrivateProfileIntA("Photo", "Grain", 0, g_ini); g_ph_bars = GetPrivateProfileIntA("Photo", "Format", 0, g_ini);
+        {   int v = GetPrivateProfileIntA("Photo", "Fov", 100, g_ini), z = GetPrivateProfileIntA("Photo", "Zoom", 10, g_ini), q;   /* v1.17 */
+            for (q = 0; q < NPHFOV; q++) if (ph_fovp[q] == v) g_ph_fov = q;
+            for (q = 0; q < NPHZOOM; q++) if (ph_zoom10[q] == z) g_ph_zoom = q; }
         if (g_ph_style < 0 || g_ph_style > 6) g_ph_style = 0; if (g_ph_glow < 0 || g_ph_glow > 10) g_ph_glow = 0; if (g_ph_ca < 0 || g_ph_ca > 10) g_ph_ca = 0;
         if (g_ph_grain < 0 || g_ph_grain > 10) g_ph_grain = 0; if (g_ph_bars < 0 || g_ph_bars > 7) g_ph_bars = 0;
         g_cl_style = GetPrivateProfileIntA("Color", "Style", 0, g_ini); g_cl_glow = GetPrivateProfileIntA("Color", "Glow", 0, g_ini); g_cl_ca = GetPrivateProfileIntA("Color", "Fringe", 0, g_ini);   /* v1.15 */        g_cl_grain = GetPrivateProfileIntA("Color", "Grain", 0, g_ini); g_cl_bars = GetPrivateProfileIntA("Color", "Format", 0, g_ini);        if (g_cl_style < 0 || g_cl_style > 6) g_cl_style = 0; if (g_cl_glow < 0 || g_cl_glow > 10) g_cl_glow = 0; if (g_cl_ca < 0 || g_cl_ca > 10) g_cl_ca = 0;        if (g_cl_grain < 0 || g_cl_grain > 10) g_cl_grain = 0; if (g_cl_bars < 0 || g_cl_bars > 7) g_cl_bars = 0;
@@ -751,6 +758,8 @@ static void install_shadow_budget(void)
     logw(l);
 }
 
+/* v1.17: FOV factor of the main camera: FOV slider, in photo mode the photo FOV divided by the zoom */
+static double fov_mul(void) { return g_photo ? ph_fovp[g_ph_fov] / 100.0 * 10.0 / ph_zoom10[g_ph_zoom] : fov_steps[cfg.fovstep] / 100.0; }
 static int g_capturing; static void capw(const char *s); static void stage_update(void);
 static void cap_proj(float h0, float v, float h, DWORD ra, float menu)
 { char b[120]; if (!g_capturing) return;
@@ -772,7 +781,7 @@ static void __thiscall hk_SetProj(void *self, float h, float v, float n, float f
         }
         if (kd == 1) g_cam_base = base;
         if (!kd && v <= 0.0f)                                 /* foreign marked value (e.g. from a savegame) -> recalculate */
-        { h = fov_mark(fov_scale(g_cam_base, k * fov_steps[cfg.fovstep] / 100.0)); fov_store(g_cam_base, h, 1, 0); g_menu_a = 0; }
+        { h = fov_mark(fov_scale(g_cam_base, k * fov_mul())); fov_store(g_cam_base, h, 1, 0); g_menu_a = 0; }
         cap_proj(h0, v, h, ra, g_menu_a);
         o_SetProj(self, h, v, n, f); stage_update(); return;
     }
@@ -784,7 +793,7 @@ static void __thiscall hk_SetProj(void *self, float h, float v, float n, float f
         }
         g_cam_base = base;
         g_last_h = base; g_last_n = n; g_last_f = f; g_have_last = 1;
-        h = fov_mark(fov_scale(base, k * fov_steps[cfg.fovstep] / 100.0));
+        h = fov_mark(fov_scale(base, k * fov_mul()));
         fov_store(base, h, 1, 0);
         g_menu_a = 0;
     } else {                                                  /* fixed pair (menu/portraits): only undistort */
@@ -3081,11 +3090,12 @@ static void stat_draw(int s, int y)   /* default top left; draggable with the mo
    stays as a forwarder for mods written for 1.01. Without embersight.dll there is no menu. */
 static ES_REGISTER g_es_reg; static ES_GETSTATE g_es_get; static ES_RENDER g_es_render; static int g_es_tried;
 static ES_SHOW g_es_show; static int g_es_single;   /* v1.08: EmberSight single mode: the menu key opens the window (ES_Show) */
+static int g_main_seen_n;   /* v1.21: main window drawn (single mode: graphics settings close with it) */
 
 static char g_gm_title[40] = "GRAFIK-EINSTELLUNGEN DES SPIELS";
 static int __stdcall gfx_panel(ES_UI *u, void *user);
 static int __stdcall gfx_game_panel(ES_UI *u, void *user);
-static const ES_PANEL g_es_main = { sizeof(ES_PANEL), "dragongfx", "DRAGON GFX", GFX_VNUM, gfx_panel, 0, ESF_HUB, 80, 0, 1000, 200 };   /* v1.03: window of the EmberSight hub; v1.14: 80 wide, all tabs in one row (like the trainer) */
+static const ES_PANEL g_es_main = { sizeof(ES_PANEL), "dragongfx", "DRAGON GFX", GFX_VNUM, gfx_panel, 0, ESF_HUB, 50, 0, 1000, 200 };   /* v1.03: window of the EmberSight hub; v1.19: 50 wide, tabs in two rows */
 static const ES_PANEL g_es_game = { sizeof(ES_PANEL), "gfxgame", g_gm_title, 0, gfx_game_panel, 0, ESF_HUB | ESF_CHILD | ESF_CLOSE, 46, 0, 0, 200 };
 static const ES_PANEL g_es_photo;   /* v1.06: photo mode panel, defined below */
 
@@ -3121,7 +3131,11 @@ static void es_poll(void)   /* once per frame: overlay mouse and language of Emb
     /* v1.13: with the hub open EmberSight reports "over" everywhere (dimmed screen) - then only own panels and the start bar block the HUD drags */
     g_es_inpan = g_es_inpan_n; g_es_inpan_n = 0;
     if (st.hub && st.mouse) g_es_over = g_es_inpan || st.my < (int)(18 * g_es_us * g_es_k + 0.5f);
-    g_es_hub = st.hub; if (!st.hub) g_gmenu = 0;   /* v1.06: hub closed -> game graphics settings closed too (they are shown alone, ESP_SOLO) */
+    /* v1.06: hub closed -> game graphics settings closed too (they are shown alone, ESP_SOLO);
+       v1.21: in single mode there is no hub (st.hub always 0) - there they close with the main window */
+    g_es_hub = st.hub;
+    {   int mainw = g_main_seen_n; g_main_seen_n = 0;   /* main window drawn last frame */
+        if (st.hubmode ? !st.hub : !mainw) g_gmenu = 0; }
     es_lang(st.en);
     cfg.visible = g_es_seen; g_es_seen = 0;   /* v1.03: the menu is open while EmberSight draws its window */
     g_es_single = g_es_show && !st.hubmode;   /* v1.08 (hubmode exists from EmberSight 0.07 on, like ES_Show) */
@@ -3151,8 +3165,8 @@ static void es_fixh(ES_UI *u, int k, const char *key)
 static int __stdcall gfx_panel(ES_UI *u, void *user)
 {
     int sv[5];
-    g_es_seen = 1;
-    es_enter(u, sv); ui(u->s); if (g_sub != 6) es_fixh(u, 0, "MenuRows2"); es_leave(u, sv);   /* debug page (DBG) keeps its own height */
+    g_es_seen = 1; g_main_seen_n = 1;   /* v1.21 */
+    es_enter(u, sv); ui(u->s); if (g_sub != 6) es_fixh(u, 0, "MenuRows3"); es_leave(u, sv);   /* debug page (DBG) keeps its own height */
     return ESP_SHOW | ESP_MOUSE;
 }
 static int __stdcall gfx_game_panel(ES_UI *u, void *user)
@@ -3179,8 +3193,8 @@ static int __stdcall gfx_game_panel(ES_UI *u, void *user)
 #define PDBL(p, o) (*(double *)((BYTE *)(p) + (o)))
 static const short ph_dsp[] = { 0, 5, 10, 20, 50, 100, 250, 500, 1000, 2000, 5000, 10000 };   /* day factor x0.1 (like the trainer), 0 = STOP */
 #define NDSP ((int)(sizeof(ph_dsp) / sizeof(ph_dsp[0])))
-static int g_ph_hide, g_ph_dsp = 10, g_ph_gsp, g_ph_gheld, g_ph_save, g_ph_was, g_ph_reset = 1, g_ph_jump;
-static double g_ph_t0, g_ph_ds0, g_ph_hold, g_ph_base;   /* saved time / DayTimeSpeed, STOP time, measured day seconds per real second at x1 */
+static int g_ph_hide, g_ph_dsp = 10, g_ph_gsp, g_ph_gheld, g_ph_save, g_ph_was, g_ph_reset = 1;
+static double g_ph_t0, g_ph_ds0, g_ph_hold;   /* saved time / DayTimeSpeed, STOP time (v1.20: day speed measurement removed) */
 static BYTE *g_ph_w0;
 static char g_ph_title[24] = "FOTOMODUS";
 static BYTE *ph_app(int off, int need)   /* [[0x65AF70]+off], readable for need bytes */
@@ -3189,12 +3203,14 @@ static BYTE *ph_app(int off, int need)   /* [[0x65AF70]+off], readable for need 
     if (!rd_ok((void *)0x65AF70, 4) || !(a = *(BYTE **)0x65AF70) || !rd_ok(a + off, 4) || !(p = *(BYTE **)(a + off)) || !rd_ok(p, need)) return 0;
     return p;
 }
-/* time-lapse: presets = day speed + real recording time (DAY/NIGHT: one full day at that speed, from the measured day speed) */
-static const struct { const char *de, *en; short dsp, secs; } tl_pre[] = {
-    { "TAG/NACHT X100", "DAY/NIGHT X100", 1000, 0 }, { "TAG/NACHT X200", "DAY/NIGHT X200", 2000, 0 },
-    { "TAG/NACHT X500", "DAY/NIGHT X500", 5000, 0 }, { "TAG/NACHT X1000", "DAY/NIGHT X1000", 10000, 0 },
-    { "30 SEKUNDEN", "30 SECONDS", -1, 30 }, { "2 MINUTEN", "2 MINUTES", -1, 120 }, { "10 MINUTEN", "10 MINUTES", -1, 600 } };
-#define NTLP ((int)(sizeof(tl_pre) / sizeof(tl_pre[0])))
+/* v1.22: time-lapse settings: recording time (real seconds), start time of day (0 = current, 1..48 = 00:00..23:30) and
+   day/night speed (0 = STOP, -1 = NORMAL as the game, else real seconds per game day - the mod moves the clock itself,
+   the game clock may stand still in photo mode) */
+static const short tl_rec[] = { 10, 30, 60, 120, 300, 600 };
+#define NTLR ((int)(sizeof(tl_rec) / sizeof(tl_rec[0])))
+static const short tl_dayd[] = { 0, -1, 1440, 720, 300, 120, 60, 30, 15 };
+#define NTLD ((int)(sizeof(tl_dayd) / sizeof(tl_dayd[0])))
+static int g_tl_st, g_tl_dd = 5;
 static const short tl_clip[] = { 5, 10, 15, 20, 30 };   /* clip length in seconds (20 frames/s GIF only, 30 frames/s with MP4) */
 static const short tl_wid[] = { 320, 480, 640, 800, 960 };
 static const short tl_vwid[] = { 640, 960, 1280, 1920, 2560, 0 };   /* v1.09: MP4 width, 0 = like the game window */
@@ -3202,32 +3218,31 @@ static const short tl_vwid[] = { 640, 960, 1280, 1920, 2560, 0 };   /* v1.09: MP
 static const struct { const char *name; BYTE f; } tl_fmt[] = { { "GIF", 1 }, { "MP4 H.264", 2 }, { "MP4 H.265", 6 }, { "GIF + MP4 H.264", 3 }, { "GIF + MP4 H.265", 7 } };
 #define NTLF ((int)(sizeof(tl_fmt) / sizeof(tl_fmt[0])))
 #define TL_FPS (tl_fmt[g_tl_fi].f & 2 ? 30 : 20)
-static int g_tl_on, g_tl_pre, g_tl_ci = 1, g_tl_wi = 2, g_tl_png, g_tl_n, g_tl_total; static DWORD g_tl_t0, g_tl_ms; static char g_tl_name[64];
+static int g_tl_on, g_tl_pre = 2, g_tl_ci = 1, g_tl_wi = 2, g_tl_png, g_tl_n, g_tl_total; static DWORD g_tl_t0, g_tl_ms; static char g_tl_name[64];
 static int g_tl_fi = 1, g_tl_vi = 3, g_tl_init, g_tl_mp4, g_tl_fps = 20;   /* v1.09: format, MP4 width, files opened, MP4 open (2 = H.265), frames/s of this recording */
 static void tl_finish(void);   /* GIF/MP4 writer, below shot_save */
-static int tl_dur_ms(int p)   /* real recording time of preset p in ms, 0 = day speed not measured yet */
-{
-    double r;
-    if (tl_pre[p].secs) return tl_pre[p].secs * 1000;
-    if (g_ph_base <= 0) return 0;
-    r = 86400.0 / (g_ph_base * tl_pre[p].dsp / 10.0) * 1000.0;
-    return r > 3600000.0 * 6 ? 3600000 * 6 : (int)r;
-}
+static int g_tl_due, g_tl_bbfail;   /* v1.21: frame due for bb_grab in draw_overlay; back buffer grab failed (MSAA) -> prepared screenshot frames */
+static int g_tl_day; static double g_tl_gt0;   /* v1.18: DAY/NIGHT recording; v1.20: time of day = g_tl_gt0 + one day * progress */
+static int tl_dur_ms(int p) { return tl_rec[p] * 1000; }   /* real recording time in ms */
 static void tl_start(void)
 {
-    int d = tl_dur_ms(g_tl_pre); WORD t[8]; char b[120];
-    if (!d) { g_fcmsg = TR("TAGESTEMPO WIRD NOCH GEMESSEN - KURZ WARTEN", "DAY SPEED IS STILL BEING MEASURED - WAIT A MOMENT"); g_fcmsgt = 180; return; }
-    if (tl_pre[g_tl_pre].dsp > 0) g_ph_dsp = tl_pre[g_tl_pre].dsp;
+    int d = tl_dur_ms(g_tl_pre); WORD t[8]; char b[120]; BYTE *w = ph_app(0xA8, 0x68);
+    if (!w) { g_fcmsg = TR("ZEITRAFFER: NUR IM SPIEL", "TIME-LAPSE: IN GAME ONLY"); g_fcmsgt = 180; return; }
+    if (g_tl_st) { double tt = PDBL(w, 0x58); int day = (int)(tt / 86400.0); PDBL(w, 0x58) = (double)day * 86400.0 + (g_tl_st - 1) * 1800.0; }   /* v1.22: start time */
+    g_tl_gt0 = g_ph_hold = PDBL(w, 0x58);
+    g_tl_day = tl_dayd[g_tl_dd] > 0;   /* v1.22: the mod moves the clock (ph_tick) */
+    g_ph_dsp = tl_dayd[g_tl_dd] < 0 ? 10 : 0;   /* NORMAL = game speed x1, STOP and mod-driven = hold */
     g_tl_fps = TL_FPS; g_tl_total = tl_clip[g_tl_ci] * g_tl_fps; g_tl_ms = (DWORD)d; g_tl_n = 0; g_tl_init = 0; g_tl_mp4 = 0; g_tl_t0 = GetTickCount();
     GetLocalTime(t);
     wsprintfA(g_tl_name, "timelapse_%04d%02d%02d_%02d%02d%02d", t[0], t[1], t[3], t[4], t[5], t[6]);
-    g_tl_on = 1;
+    g_tl_on = 1; g_tl_due = 0; g_tl_bbfail = 0;   /* v1.21 */
     wsprintfA(b, "Zeitraffer gestartet: %s, %d Bilder in %d s", g_tl_name, g_tl_total, d / 1000); logw(b);
 }
 static void ph_tick(void)   /* every frame */
 {
-    static BYTE *lw; static double lt, accd; static DWORD lms, accms;
     BYTE *w = ph_app(0xA8, 0x68), *G = ph_app(0x5C, 0x45DC); DWORD now = GetTickCount();
+    {   static int pp, pf, pz;   /* v1.17: photo mode on/off or photo FOV/zoom changed -> projection again */
+        if (pp != g_photo || (g_photo && (pf != g_ph_fov || pz != g_ph_zoom))) { pp = g_photo; pf = g_ph_fov; pz = g_ph_zoom; reapply_projection(); } }
     int dsok = g_ph_ds0 >= 0 && g_ph_ds0 < 1e6;
     if (g_photo && !g_ph_was) {   /* photo mode started: save */
         g_ph_w0 = w; g_ph_was = 1;
@@ -3235,19 +3250,15 @@ static void ph_tick(void)   /* every frame */
     } else if (!g_photo && g_ph_was) {   /* photo mode ended: restore */
         if (g_tl_on) tl_finish();
         if (w && w == g_ph_w0) { if (dsok) PDBL(w, 0x28) = g_ph_ds0; if (g_ph_reset) PDBL(w, 0x58) = g_ph_t0; }
-        g_ph_was = 0; g_ph_dsp = 10; g_ph_gsp = 0; g_ph_hide = 0; g_ph_jump = 1;
+        g_ph_was = 0; g_ph_dsp = 10; g_ph_gsp = 0; g_ph_hide = 0;
+    }
+    if (g_tl_on && g_tl_day && g_photo && w) {   /* v1.20/v1.22: the mod moves the time of day (one game day per tl_dayd real seconds) */
+        g_ph_dsp = 0; g_ph_hold = g_tl_gt0 + (double)(now - g_tl_t0) / 1000.0 * 86400.0 / tl_dayd[g_tl_dd]; PDBL(w, 0x58) = g_ph_hold;
     }
     if (g_photo && w && w == g_ph_w0 && dsok) {
         PDBL(w, 0x28) = g_ph_ds0 * g_ph_dsp / 10.0;
         if (!g_ph_dsp) PDBL(w, 0x58) = g_ph_hold; else g_ph_hold = PDBL(w, 0x58);
     }
-    if (w) {   /* day speed: game seconds per real second at x1 (1 s windows, jumps and pauses left out) */
-        double t = PDBL(w, 0x58), d = t - lt; DWORD dt = now - lms;
-        if (w == lw && lms && !g_ph_jump && d > 0 && d < 3600.0 && dt < 500) { accd += d; accms += dt; }
-        if (accms >= 1000) { int f = g_ph_was ? g_ph_dsp : 10; if (f > 0) g_ph_base = accd * 1000.0 / accms / (f / 10.0); accd = 0; accms = 0; }
-        lw = w; lt = t; lms = now;
-    }
-    g_ph_jump = 0;
     if (G) { float ts = *(float *)(G + 0x392C);
         if (ts > 0.01f && ts < 100.0f) {
             if (g_photo && g_ph_gsp) { *(float *)(G + 0x45D8) = g_ph_gsp < 0 ? 0.0f : (float)g_ph_gsp / 100.0f / ts; g_ph_gheld = 1; }   /* 0 % = frozen like the game pause */
@@ -3255,9 +3266,45 @@ static void ph_tick(void)   /* every frame */
         } }
     if (g_tl_on) {   /* next time-lapse frame due: prepared screenshot frames (overlays hidden), grabbed after Present (tl_frame) */
         if (!g_photo || g_tl_n >= g_tl_total) tl_finish();
-        else if (!g_shot && now - g_tl_t0 >= (DWORD)((double)g_tl_ms * g_tl_n / g_tl_total)) { g_shot = 2; g_shot_tl = 1; }
+        else if (!g_shot && !g_tl_due && now - g_tl_t0 >= (DWORD)((double)g_tl_ms * g_tl_n / g_tl_total)) { if (g_tl_bbfail) { g_shot = 2; g_shot_tl = 1; } else g_tl_due = 1; }   /* v1.21 */
     }
     if (!g_photo) g_ph_hide = 0;
+}
+/* v1.16: spirit level for tilt-shift: camera pitch in degrees (+ = looking down), from the view vector cam+0x54
+   or the Free Cam pitch; 0 = no camera */
+static BYTE *fc_cam(void); static float fc_atan2(float y, float x); static float g_fcpit;
+static int ph_pitch(int *deg)
+{
+    BYTE *c; float dx, dy, dz, h, a;
+    if (g_fc) a = -g_fcpit;
+    else {
+        if (!(c = fc_cam())) return 0;
+        dx = *(float *)(c + 0x54); dy = *(float *)(c + 0x58); dz = *(float *)(c + 0x5C); h = fsqrt(dx * dx + dy * dy);
+        if (!(h + (dz < 0 ? -dz : dz) > 0.0001f)) return 0;
+        a = -fc_atan2(dz, h);
+    }
+    a *= 57.29578f; *deg = (int)(a < 0 ? a - 0.5f : a + 0.5f);
+    return 1;
+}
+static void ph_level(ES_UI *u)   /* bar -30..90 degrees, green zone 30..60, marker = current pitch */
+{
+    char l[80]; int d, s = u->s, x = u->x, w = u->w, y, bh = 8 * s, i, mx, ok;
+    if (!ph_pitch(&d)) { u->line(u, TR("WASSERWAAGE: KEINE KAMERA", "SPIRIT LEVEL: NO CAMERA"), 0xFF909090); return; }
+    ok = d >= 30 && d <= 60;
+    if (d > 0) wsprintfA(l, TR("BLICKWINKEL: %d GRAD NACH UNTEN", "VIEW ANGLE: %d DEGREES DOWN"), d);
+    else if (d < 0) wsprintfA(l, TR("BLICKWINKEL: %d GRAD NACH OBEN", "VIEW ANGLE: %d DEGREES UP"), -d);
+    else wsprintfA(l, TR("BLICKWINKEL: WAAGERECHT", "VIEW ANGLE: LEVEL"));
+    if (ok) scat(l, "  - IDEAL");
+    u->line(u, l, ok ? 0xFF60FF60 : 0xFFFFD060);
+    y = u->y + s;
+    u->rect(u, x, y, w, bh, 0xC0202020);
+    u->rect(u, x + w * 60 / 120, y, w * 30 / 120, bh, 0xA0208030);                      /* 30..60 degrees */
+    for (i = -30; i <= 90; i += 30) { int tx = x + w * (i + 30) / 120; char t[8];
+        u->rect(u, tx - s / 2, y - s, s ? s : 1, bh + 2 * s, i ? 0xFF808080 : 0xFFE0E0E0);
+        int tn = wsprintfA(t, "%d", i); u->text(u, tx - (i == 90 ? tn * 6 * s : i == -30 ? 0 : tn * 3 * s), y + bh + 2 * s, t, 0xFF909090); }
+    mx = d < -30 ? -30 : d > 90 ? 90 : d; mx = x + w * (mx + 30) / 120;
+    u->rect(u, mx - 3 * s, y - 2 * s, 6 * s, bh + 4 * s, ok ? 0xFF60FF60 : 0xFFFFB040);   /* the bubble */
+    u->y = y + bh + 11 * s;
 }
 static int __stdcall gfx_photo_panel(ES_UI *u, void *user)
 {
@@ -3285,7 +3332,7 @@ static int __stdcall gfx_photo_panel(ES_UI *u, void *user)
         double t = PDBL(w, 0x58); int day = (int)(t / 86400.0), sec = (int)(t - (double)day * 86400.0);
         wsprintfA(l, TR("UHRZEIT %02d:%02d", "TIME %02d:%02d"), sec / 3600, sec / 60 % 60);
         k = sec / 1800; i = u->slider(u, l, k, 48);
-        if (i != k) { PDBL(w, 0x58) = (double)day * 86400.0 + i * 1800.0; g_ph_hold = PDBL(w, 0x58); g_ph_jump = 1; }
+        if (i != k) { PDBL(w, 0x58) = (double)day * 86400.0 + i * 1800.0; g_ph_hold = PDBL(w, 0x58); }
         for (k = 0, i = 0; i < NDSP; i++) if (ph_dsp[i] == g_ph_dsp) k = i;
         if (!g_ph_dsp) scpy(l, TR("TAGTEMPO: STOP", "DAY SPEED: STOP"));
         else if (g_ph_dsp % 10) wsprintfA(l, TR("TAGTEMPO: X%d.%d", "DAY SPEED: X%d.%d"), g_ph_dsp / 10, g_ph_dsp % 10);
@@ -3301,6 +3348,16 @@ static int __stdcall gfx_photo_panel(ES_UI *u, void *user)
     else scpy(l, TR("TEMPO: WIE IM SPIEL", "SPEED: AS IN GAME"));
     i = u->slider(u, l, k, NSP);
     if (i != k) g_ph_gsp = sp[i];
+    u->section(u, TR("KAMERA", "CAMERA"));   /* v1.17 */
+    PHCC(g_ph_fov, 16384, "SICHTFELD (FOV): %d %%", "FIELD OF VIEW: %d %%", ph_fovp[g_ph_fov], NPHFOV)
+    PHHELP("SICHTFELD NUR IM FOTOMODUS: KLEIN = ENGER AUSSCHNITT, GROSS = WEITWINKEL (STARKE PERSPEKTIVE). 100 % = WIE IM SPIEL OHNE FOV-REGLER.",
+           "FIELD OF VIEW IN PHOTO MODE ONLY: SMALL = NARROW, LARGE = WIDE ANGLE (STRONG PERSPECTIVE). 100 % = GAME DEFAULT.")
+    if (ph_zoom10[g_ph_zoom] % 10) wsprintfA(l, "ZOOM: X%d.%d", ph_zoom10[g_ph_zoom] / 10, ph_zoom10[g_ph_zoom] % 10); else wsprintfA(l, "ZOOM: X%d", ph_zoom10[g_ph_zoom] / 10);
+    y0 = u->y; i = u->slider(u, l, g_ph_zoom, NPHZOOM); if (i != g_ph_zoom) { g_ph_zoom = i; g_ph_save |= 32768; }
+    PHHELP("VERGROESSERT WIE EIN TELEOBJEKTIV (X1 = AUS). MIT ABSTAND UND ZOOM WIRKT DIE PERSPEKTIVE FLACHER - GUT FUER PORTRAITS DES DRACHEN.",
+           "MAGNIFIES LIKE A TELE LENS (X1 = OFF). FROM A DISTANCE WITH ZOOM THE PERSPECTIVE LOOKS FLATTER - GOOD FOR DRAGON PORTRAITS.")
+    if (g_ph_fov != 6 || g_ph_zoom) { y0 = u->y; if (u->button(u, TR("KAMERA ZURUECKSETZEN", "RESET CAMERA"))) { g_ph_fov = 6; g_ph_zoom = 0; g_ph_save |= 16384 | 32768; } }
+    if (!cfg.horplus) u->line(u, TR("BRAUCHT BREITBILD-KORREKTUR (HOR+) AN", "NEEDS WIDESCREEN FIX (HOR+) ON"), 0xFFFF8060);
   } else if (g_ph_tab == 1) {
     u->section(u, TR("FARBKORREKTUR", "COLOR CORRECTION"));
     i = u->toggle(u, TR("FARBKORREKTUR", "COLOR CORRECTION"), g_cc_on);
@@ -3347,6 +3404,9 @@ static int __stdcall gfx_photo_panel(ES_UI *u, void *user)
         if (!g_cc_on) u->line(u, TR("FARBKORREKTUR IST AUS - KEIN EFFEKT", "COLOR CORRECTION IS OFF - NO EFFECT"), 0xFFFF8060);
     }
     u->gap(u);
+    y0 = u->y; ph_level(u);   /* v1.16 */
+    PHHELP("WASSERWAAGE: ZEIGT, WIE STEIL DIE KAMERA NACH UNTEN SCHAUT (0 = WAAGERECHT, 90 = SENKRECHT VON OBEN). IM GRUENEN BEREICH (30-60 GRAD) WIRKT DER MINIATUR-EFFEKT AM BESTEN.",
+           "SPIRIT LEVEL: SHOWS HOW STEEPLY THE CAMERA LOOKS DOWN (0 = LEVEL, 90 = STRAIGHT DOWN). IN THE GREEN ZONE (30-60 DEGREES) THE MINIATURE EFFECT WORKS BEST.")
     y0 = u->y; u->line(u, TR("? TIPPS FUER GUTE AUFNAHMEN", "? TIPS FOR GOOD SHOTS"), 0xFFE0A040);
     PHHELP("1. KAMERA HOCH UND SCHRAEG VON OBEN (30-60 GRAD), WENIG HIMMEL IM BILD. 2. FOKUS AUF DAS MOTIV LEGEN. 3. HELLES TAGESLICHT WIRKT AM BESTEN. "
            "4. VIDEO: ZEITRAFFER ODER SPIELTEMPO 200-500% - SCHNELLE KLEINE BEWEGUNGEN WIRKEN WIE SPIELZEUG. 5. NICHT MIT MSAA (KANTENGLAETTUNG).",
@@ -3366,7 +3426,6 @@ static int __stdcall gfx_photo_panel(ES_UI *u, void *user)
     if (g_fx_fail && (g_ph_glow || g_ph_ca || g_ph_style)) u->line(u, TR("LEUCHTEN/FARBSAUM/FARBSTIL: NICHT MIT MSAA", "GLOW/FRINGE/STYLE: NOT WITH MSAA"), 0xFFFF8060);
   }
 #undef PHCC
-#undef PHHELP
     if (g_fx_fail && g_ph_tab == 1) u->line(u, TR("WEICHZEICHNER/STIL: NICHT MIT MSAA", "SOFT FOCUS/STYLE: NOT WITH MSAA"), 0xFFFF8060);
     if (g_ph_save && !u->btn) {   /* store after the slider is released */
         if (g_ph_save & 1) save_ini_int("Color", "Brightness", (g_cc_b - 5) * 10);
@@ -3383,18 +3442,42 @@ static int __stdcall gfx_photo_panel(ES_UI *u, void *user)
         if (g_ph_save & 2048) save_ini_int("Photo", "Fringe", g_ph_ca);
         if (g_ph_save & 4096) save_ini_int("Photo", "Grain", g_ph_grain);
         if (g_ph_save & 8192) save_ini_int("Photo", "Format", g_ph_bars);
+        if (g_ph_save & 16384) save_ini_int("Photo", "Fov", ph_fovp[g_ph_fov]);   /* v1.17 */
+        if (g_ph_save & 32768) save_ini_int("Photo", "Zoom", ph_zoom10[g_ph_zoom]);
         g_ph_save = 0;
     }
   if (g_ph_tab == 4) {
     u->section(u, TR("ZEITRAFFER", "TIME-LAPSE"));
     if (!g_tl_on) {
-        d = tl_dur_ms(g_tl_pre);
-        if (d) wsprintfA(l, TR("%s (%d:%02d MIN)", "%s (%d:%02d MIN)"), TR(tl_pre[g_tl_pre].de, tl_pre[g_tl_pre].en), d / 60000, d / 1000 % 60);
-        else wsprintfA(l, TR("%s (WIRD GEMESSEN)", "%s (MEASURING)"), TR(tl_pre[g_tl_pre].de, tl_pre[g_tl_pre].en));
-        g_tl_pre = u->slider(u, l, g_tl_pre, NTLP);
+        /* v1.22: three sliders: recording time, start time, day/night speed */
+        d = tl_rec[g_tl_pre];
+        if (d < 60) wsprintfA(l, TR("AUFNAHMEDAUER: %d S", "RECORDING TIME: %d S"), d); else wsprintfA(l, TR("AUFNAHMEDAUER: %d MIN", "RECORDING TIME: %d MIN"), d / 60);
+        y0 = u->y; g_tl_pre = u->slider(u, l, g_tl_pre, NTLR);
+        PHHELP("WIE LANGE ECHT AUFGENOMMEN WIRD. DAS VIDEO WIRD DANN AUF DIE VIDEOLAENGE (UNTEN) ZUSAMMENGERAFFT.", "HOW LONG IS RECORDED IN REAL TIME. THE VIDEO IS THEN COMPRESSED TO THE VIDEO LENGTH (BELOW).")
+        if (!g_tl_st) scpy(l, TR("STARTZEIT: AKTUELLE UHRZEIT", "START TIME: CURRENT TIME")); else wsprintfA(l, TR("STARTZEIT: %02d:%02d UHR", "START TIME: %02d:%02d"), (g_tl_st - 1) / 2, (g_tl_st - 1) % 2 * 30);
+        y0 = u->y; g_tl_st = u->slider(u, l, g_tl_st, 49);
+        PHHELP("UHRZEIT IM SPIEL, BEI DER DIE AUFNAHME BEGINNT. GANZ LINKS = SO WIE GERADE.", "GAME TIME AT WHICH THE RECORDING STARTS. FAR LEFT = AS IT IS NOW.")
+        k = tl_dayd[g_tl_dd];
+        if (!k) scpy(l, TR("TAG/NACHT: STOP (EINGEFROREN)", "DAY/NIGHT: STOP (FROZEN)"));
+        else if (k < 0) scpy(l, TR("TAG/NACHT: NORMAL (WIE IM SPIEL)", "DAY/NIGHT: NORMAL (AS IN GAME)"));
+        else if (k < 60) wsprintfA(l, TR("TAG/NACHT: 1 TAG IN %d S", "DAY/NIGHT: 1 DAY IN %d S"), k);
+        else wsprintfA(l, TR("TAG/NACHT: 1 TAG IN %d MIN", "DAY/NIGHT: 1 DAY IN %d MIN"), k / 60);
+        y0 = u->y; g_tl_dd = u->slider(u, l, g_tl_dd, NTLD);
+        PHHELP("WIE SCHNELL DIE TAGESZEIT WAEHREND DER AUFNAHME LAEUFT. STOP = LICHT BLEIBT GLEICH, NORMAL = WIE IM SPIEL, SONST WIE LANGE EIN GANZER TAG IN ECHTZEIT DAUERT.",
+               "HOW FAST THE TIME OF DAY RUNS DURING THE RECORDING. STOP = LIGHT STAYS, NORMAL = AS IN GAME, ELSE HOW LONG A WHOLE DAY TAKES IN REAL TIME.")
+        if (k > 0) { int mins = (int)((double)tl_rec[g_tl_pre] * 1440.0 / k);   /* game minutes covered */
+            if (mins >= 1440) wsprintfA(l, TR("= %d.%d TAGE IM VIDEO", "= %d.%d DAYS IN THE VIDEO"), mins / 1440, mins % 1440 * 10 / 1440);
+            else wsprintfA(l, TR("= %d:%02d STUNDEN IM VIDEO", "= %d:%02d HOURS IN THE VIDEO"), mins / 60, mins % 60);
+            u->line(u, l, 0xFF909090); }
+        for (k = 0, i = 0; i < NSP; i++) if (sp[i] == g_ph_gsp) k = i;   /* v1.18: game speed here too (same value as SCENE) */
+        if (g_ph_gsp < 0) scpy(l, TR("SPIELTEMPO: 0 % (STOP)", "GAME SPEED: 0 % (FROZEN)"));
+        else if (g_ph_gsp) wsprintfA(l, TR("SPIELTEMPO: %d %%", "GAME SPEED: %d %%"), g_ph_gsp);
+        else scpy(l, TR("SPIELTEMPO: WIE IM SPIEL", "GAME SPEED: AS IN GAME"));
+        i = u->slider(u, l, k, NSP);
+        if (i != k) g_ph_gsp = sp[i];
         wsprintfA(l, TR("FORMAT: %s", "FORMAT: %s"), tl_fmt[g_tl_fi].name);   /* v1.09 */
         g_tl_fi = u->slider(u, l, g_tl_fi, NTLF);
-        wsprintfA(l, TR("LAENGE: %d S (%d BILDER)", "LENGTH: %d S (%d FRAMES)"), tl_clip[g_tl_ci], tl_clip[g_tl_ci] * TL_FPS);
+        wsprintfA(l, TR("VIDEOLAENGE: %d S (%d BILDER)", "VIDEO LENGTH: %d S (%d FRAMES)"), tl_clip[g_tl_ci], tl_clip[g_tl_ci] * TL_FPS);
         g_tl_ci = u->slider(u, l, g_tl_ci, (int)(sizeof(tl_clip) / sizeof(tl_clip[0])));
         if (tl_fmt[g_tl_fi].f & 2) {
             if (tl_vwid[g_tl_vi]) wsprintfA(l, TR("MP4-BREITE: %d PIXEL", "MP4 WIDTH: %d PIXELS"), tl_vwid[g_tl_vi]);
@@ -3409,13 +3492,15 @@ static int __stdcall gfx_photo_panel(ES_UI *u, void *user)
         if (u->button(u, TR("ZEITRAFFER STARTEN", "START TIME-LAPSE"))) tl_start();
     } else {
         DWORD el = GetTickCount() - g_tl_t0; int rest = el < g_tl_ms ? (int)(g_tl_ms - el) / 1000 : 0;
-        wsprintfA(l, TR("AUFNAHME %d/%d - NOCH %d:%02d", "RECORDING %d/%d - %d:%02d LEFT"), g_tl_n, g_tl_total, rest / 60, rest % 60);
+        if (rest < 0) wsprintfA(l, TR("AUFNAHME %d/%d", "RECORDING %d/%d"), g_tl_n, g_tl_total);
+        else wsprintfA(l, TR("AUFNAHME %d/%d - NOCH %d:%02d", "RECORDING %d/%d - %d:%02d LEFT"), g_tl_n, g_tl_total, rest / 60, rest % 60);
         u->line(u, l, 0xFFFF7040);
         if (g_tl_init) { wsprintfA(l, "%s%s%s", tl_fmt[g_tl_fi].f & 1 ? "GIF" : "", (tl_fmt[g_tl_fi].f & 1) && g_tl_mp4 ? " + " : "",
                                    g_tl_mp4 == 2 ? "MP4 H.265" : g_tl_mp4 ? "MP4 H.264" : ""); u->line(u, l, 0xFF909090); }   /* v1.09: what is really written */
         if (u->button(u, TR("ZEITRAFFER BEENDEN + SPEICHERN", "STOP + SAVE TIME-LAPSE"))) tl_finish();
     }
   }
+#undef PHHELP
     es_fixh(u, 1, "PhotoRows2");   /* v1.09; v1.10 new key (tabs, smaller) */
     u->footer(u, TR("NUR IM FOTOMODUS AKTIV. X BLENDET AUS.", "ACTIVE IN PHOTO MODE ONLY. X HIDES."), 0);
     return ESP_SHOW | ESP_MOUSE;
@@ -4015,6 +4100,34 @@ static BYTE *fb_grab(void *dev, int *pw, int *ph)   /* v1.07 (from shot_save): f
     *pw = w; *ph = h;
     return rgb;
 }
+/* v1.21: time-lapse frame from the back buffer in the middle of the frame (before menus and mod displays are drawn), so the
+   menus no longer have to be hidden for every frame. Not with MSAA (CopyRects of a multisampled target fails) -> 0. */
+static BYTE *bb_grab(void *dev, int *pw, int *ph)
+{
+    void *rt = 0, *surf = 0; DWORD d[8], lr[2]; BYTE *rgb = 0; int w = 0, h = 0, x, y;
+    flush();
+    ((PFN_v)VT(dev)[D_EndScene])(dev);
+    if (((PFN_vp)VT(dev)[32])(dev, &rt) >= 0 && rt) {
+        if (((HRESULT (WINAPI *)(void *, DWORD *))VT(rt)[8])(rt, d) >= 0 && (d[0] == 21 || d[0] == 22) && !d[5]
+            && ((HRESULT (WINAPI *)(void *, UINT, UINT, DWORD, void **))VT(dev)[27])(dev, d[6], d[7], d[0], &surf) >= 0 && surf) {
+            if (((HRESULT (WINAPI *)(void *, void *, const void *, UINT, void *, const void *))VT(dev)[28])(dev, rt, 0, 0, surf, 0) >= 0
+                && ((HRESULT (WINAPI *)(void *, DWORD *, void *, DWORD))VT(surf)[9])(surf, lr, 0, 0x10 /*READONLY*/) >= 0) {
+                w = d[6]; h = d[7];
+                rgb = VirtualAlloc(0, (DWORD)h * (w * 3 + 1), 0x3000, 0x04);
+                if (rgb) for (y = 0; y < h; y++) {
+                    const BYTE *s = (const BYTE *)lr[1] + y * (int)lr[0]; BYTE *o = rgb + y * (w * 3 + 1);
+                    *o++ = 0; for (x = 0; x < w; x++, s += 4) { *o++ = s[2]; *o++ = s[1]; *o++ = s[0]; }
+                }
+                ((HRESULT (WINAPI *)(void *))VT(surf)[10])(surf);
+            }
+            ((PFN_v)VT(surf)[2])(surf);
+        }
+        ((PFN_v)VT(rt)[2])(rt);
+    }
+    ((PFN_v)VT(dev)[D_BeginScene])(dev);
+    *pw = w; *ph = h;
+    return rgb;
+}
 static void shot_save(void *dev)
 {
     int w, h; BYTE *rgb = fb_grab(dev, &w, &h); char path[300], b[200]; WORD t[8];
@@ -4258,12 +4371,13 @@ static void tl_vframe(const BYTE *rgb, int w, int h)   /* v1.09: PNG rows (filte
     }
     mf_write(bf);
 }
-static void tl_frame(void *dev)   /* after Present of a prepared frame: grab, then GIF (downscale + dither) and/or MP4, optional PNG */
+static void tl_frame(void *dev, int inscene)   /* grab (v1.21: inscene = back buffer before the menus, else front buffer after Present of a prepared frame), then GIF (downscale + dither) and/or MP4, optional PNG */
 {
     static const BYTE bay[16] = { 0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5 };
     int w, h, x, y, k; BYTE *rgb; char path[300];
     if (!g_tl_on) return;
-    if (!(rgb = fb_grab(dev, &w, &h))) { tl_finish(); return; }
+    if (inscene) { if (!(rgb = bb_grab(dev, &w, &h))) { g_tl_bbfail = 1; logw("Zeitraffer: Backbuffer nicht lesbar (MSAA?), Bilder ueber Screenshot-Frames"); return; } }
+    else if (!(rgb = fb_grab(dev, &w, &h))) { tl_finish(); return; }
     if (!g_tl_init) { tl_init(w, h); if (g_gif == INVALID_HANDLE_VALUE && !g_tl_mp4) { VirtualFree(rgb, 0, 0x8000); tl_finish(); return; } }
     if (g_gif != INVALID_HANDLE_VALUE) {
         for (y = 0; y < g_gifh; y++) {
@@ -4326,6 +4440,7 @@ static void draw_overlay(void *dev, int mid)   /* mid = 1: only the minimap part
     if (!mid && g_menu_a < 0.5f && (ph_sty[EF(style)].tint || ph_sty[EF(style)].lift)) ph_tint();   /* v1.10 */
     if (g_cc_on && g_menu_a < 0.5f && !mid) cc_draw();   /* v0.79: colour correction first, the mod's own displays stay unchanged */
     if (!mid && (g_photo || g_cc_on) && g_menu_a < 0.5f) ph_post();   /* v1.10: film grain, frame bars */
+    if (!mid && g_tl_due) { g_tl_due = 0; if (g_tl_on) tl_frame(dev, 1); }   /* v1.21: time-lapse frame before menus and displays */
     if (!mid && g_shot <= 0 && g_fx_ok && FX_WANT() && g_fx_tilt && g_cc_on && (int)(g_fx_markt - GetTickCount()) > 0) fx_mark();   /* v1.09 */
     if (g_mm_seen && g_mm_on && (g_mm_frame || g_mm_kontur) && g_menu_a < 0.5f && !g_photo && (mid || !g_mm_mid)) mm_frame();
     if (g_mm_seen && g_mm_on && g_mm_koord && g_menu_a < 0.5f && !g_photo && (mid || !g_mm_mid)) mm_coords();
@@ -4473,7 +4588,7 @@ static HRESULT WINAPI hk_Present(void *dev, const void *a, const void *b, HWND w
     fc_tick();   /* v0.59 */
     ph_tick();   /* v1.06: photo mode time of day / game speed */
     if (g_capturing) { g_capturing = 0; cap_flush(); }
-    if (g_shot > 0 || cfg.visible || cfg.info || g_ftg_on || g_stat_on || g_cc_on || (g_fc && g_fchud > 0 && g_fchelp) || g_fcmsgt > 0 || (cfg.menubars && g_menu_a > 0.5f) || (g_mm_seen && g_mm_on && (g_mm_frame || g_mm_kontur || g_mm_koord)) || g_es_render) draw_overlay(dev, 0);   /* v1.02: every frame with EmberSight */
+    if (g_shot > 0 || g_tl_due || cfg.visible || cfg.info || g_ftg_on || g_stat_on || g_cc_on || (g_fc && g_fchud > 0 && g_fchelp) || g_fcmsgt > 0 || (cfg.menubars && g_menu_a > 0.5f) || (g_mm_seen && g_mm_on && (g_mm_frame || g_mm_kontur || g_mm_koord)) || g_es_render) draw_overlay(dev, 0);   /* v1.02: every frame with EmberSight */
     g_mm_mid = 0;   /* v0.96 */
     g_mm_seen = 0; g_mm_act = 0;
     if (g_capreq) { g_capreq = 0; g_capturing = 1; g_caplen = 0; capw("FRAME-AUFZEICHNUNG"); { char b[64]; wsprintfA(b, "menu_a=%d (x1000) spiel=%dx%d", (int)(g_menu_a * 1000), g_gw, g_gh); capw(b); } { char b[64]; int i, n = 0; for (i = 0; i < g_nvbs; i++) if (g_vbs[i].vb) n++; wsprintfA(b, "VB-Eintraege %d/%d  rt_bb=%d bbsurf=%08X", n, g_nvbs, g_rt_bb, (DWORD)g_bbsurf); capw(b); } }
@@ -4485,7 +4600,7 @@ static HRESULT WINAPI hk_Present(void *dev, const void *a, const void *b, HWND w
         if (g_scale_on) { a = 0; b = 0; }               /* whole backbuffer into the whole window */
         QueryPerformanceCounter(&t1);
         hr = o_Present(dev, a, b, w, r);
-        if (g_shot > 0 && --g_shot == 0) { if (hr >= 0) { if (g_shot_tl) tl_frame(dev); else shot_save(dev); } g_shot_tl = 0; }   /* v0.81: after the 3rd prepared frame; v1.07: time-lapse frame */
+        if (g_shot > 0 && --g_shot == 0) { if (hr >= 0) { if (g_shot_tl) tl_frame(dev, 0); else shot_save(dev); } g_shot_tl = 0; }   /* v0.81: after the 3rd prepared frame; v1.07: time-lapse frame */
         QueryPerformanceCounter(&t2);
         work = tend ? (double)(t0 - tend) * 1000.0 / (double)g_tf : 0; pres = (double)(t2 - t1) * 1000.0 / (double)g_tf;
         {   /* v25: first 30 slow frames individually, then one line per phase; hitches (>= 200 ms) only as frame pause */

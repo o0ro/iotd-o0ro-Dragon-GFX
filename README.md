@@ -34,7 +34,7 @@ The Modpatcher makes a backup of `TheIOfTheDragon.exe` before every change.
 
 ## Options
 
-All options are set in the in-game menu (**Insert**), a window with 10 tabs. Every entry has a help text (tooltip). The header has **DBG** (debug page), **DE/EN** (language) and **ZOOM − / +**; language and zoom are shared with the other mods (EmberSight). Drag the window by its header.
+All options are set in the in-game menu (**Insert**), a window with 10 tabs in two rows. Every entry has a help text (tooltip). The header has **DBG** (debug page), **DE/EN** (language) and **ZOOM − / +**; language and zoom are shared with the other mods (EmberSight). Drag the window by its header.
 
 ### GENERAL
 | Option | Description |
@@ -278,9 +278,9 @@ While photo mode is on (**F8**), a separate panel with five tabs is shown. Time 
 
 | Tab | Options |
 |---|---|
-| SCENE | Time of day (half-hour steps), freeze time, day speed STOP to x1000, game speed 0–500 %, *restore time afterwards* (time of day, day speed and game speed return when photo mode ends) |
+| SCENE | Time of day (half-hour steps), freeze time, day speed STOP to x1000, game speed 0–500 %, camera field of view 40–160 % and zoom x1–x8 (photo mode only), *restore time afterwards* (time of day, day speed and game speed return when photo mode ends) |
 | COLOR | Color correction on / off, brightness, contrast, warmth, vignette |
-| TILT-SHIFT | Tilt-shift with presets (MODEL KIT, CITY FROM ABOVE, FOREGROUND, HORIZON, SOFT, EXTREME), focus, width, strength, miniature look, tips for good shots |
+| TILT-SHIFT | Tilt-shift with presets (MODEL KIT, CITY FROM ABOVE, FOREGROUND, HORIZON, SOFT, EXTREME), focus, width, strength, miniature look, spirit level (camera angle, green zone 30–60° is best for the miniature effect), tips for good shots |
 | EFFECTS | Color style, glow, color fringe, film grain, frame format bars (also in screenshots and time-lapses) |
 | TIME-LAPSE | See below |
 
@@ -290,7 +290,8 @@ While photo mode is on (**F8**), a separate panel with five tabs is shown. Time 
 
 #### Time-lapse
 Records the scene in photo mode and saves it to `dragon_gfx-mod/screenshots`:
-- Presets DAY/NIGHT x100 / x200 / x500 / x1000 (recording time = one full day at that speed) and fixed 30 s / 2 min / 10 min.
+- Three sliders: **RECORDING TIME** (10 s – 10 min), **START TIME** (current or 00:00 – 23:30) and **DAY/NIGHT** speed (STOP, NORMAL, or one day in 24 min down to 15 s). The tab shows how many game hours end up in the video; **VIDEO LENGTH** sets the length of the clip.
+- Frames are taken before menus and displays are drawn, so nothing blinks (with MSAA: screenshot frames).
 - Format **GIF** (own encoder, 5–30 s at 20 frames/s, 320–960 px wide), **MP4 H.264**, **MP4 H.265** or GIF + MP4. MP4 uses Windows Media Foundation (no extra program), 30 frames/s, 640–2560 px wide or like the game window. Without an H.265 encoder H.264 is used.
 - Optionally every frame as PNG.
 

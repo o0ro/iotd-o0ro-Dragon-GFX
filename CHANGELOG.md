@@ -2,6 +2,30 @@
 
 All notable changes to `dragon_gfx.dll`. Versions up to v45 were counted as v1, v2, …; from v0.45 on the version is shown as v0.XX.
 
+## v1.22 – 2026-12-02
+- Time-lapse tab: three clear sliders instead of presets - RECORDING TIME (10 s to 10 min), START TIME (current or 00:00–23:30) and DAY/NIGHT speed (STOP, NORMAL, or one day in 24 min down to 15 s); shows how many game hours end up in the video. The clip slider is now called VIDEO LENGTH.
+
+## v1.21 – 2026-12-02
+- Time-lapse no longer makes the menus blink: frames are taken from the back buffer before menus and displays are drawn (with MSAA it falls back to the old screenshot frames).
+- Time-lapse tab: for fixed-length presets the time of day can be NORMAL or STOP (frozen).
+- Game graphics settings could not be opened in EmberSight single mode (they were closed every frame because there is no hub); now they close with the main window.
+
+## v1.20 – 2026-12-02
+- Time-lapse stopped after the first frame: the game clock does not run in photo mode, so the recording waited forever. DAY/NIGHT presets are now "one day in 30 s / 1 / 2 / 5 min"; the mod moves the time of day itself and takes the frames by real time. Day speed measurement removed.
+
+## v1.19 – 2026-12-02
+- Menu window narrower again (50 characters), tabs in two rows (6 + 4); fixed height is learned again ([Overlay] MenuRows3).
+
+## v1.18 – 2026-12-02
+- Time-lapse: DAY/NIGHT presets start at once and take their frames by the game clock (one day spread over all frames) instead of waiting for the day speed measurement; remaining time is estimated during recording.
+- Time-lapse tab: game speed slider (same value as in SCENE).
+
+## v1.17 – 2026-12-02
+- Photo mode, SCENE tab: CAMERA section with field of view (40–160 %) and zoom (x1–x8), photo mode only ([Photo] Fov/Zoom); the normal FOV returns when photo mode ends. Needs the widescreen fix (Hor+).
+
+## v1.16 – 2026-12-02
+- Photo mode, TILT-SHIFT tab: spirit level - shows the camera view angle (degrees down) with a bar from -30 to 90; the green zone 30–60 degrees is best for the miniature effect.
+
 ## v1.15 – 2026-12-02
 - COLOR tab: the photo mode effects (color style, glow, color fringe, film grain, frame format) are available in normal play too, with their own values ([Color] Style/Glow/Fringe/Grain/Format, active while color correction is on). Photo mode keeps its own values.
 
