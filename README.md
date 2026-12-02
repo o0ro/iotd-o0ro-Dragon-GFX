@@ -36,8 +36,6 @@ The Modpatcher makes a backup of `TheIOfTheDragon.exe` before every change.
 
 All options are set in the in-game menu (**Insert**), a window with 10 tabs. Every entry has a help text (tooltip). The header has **DBG** (debug page), **DE/EN** (language) and **ZOOM − / +**; language and zoom are shared with the other mods (EmberSight). Drag the window by its header.
 
-> The menu screenshots below were taken before v1.14, when the pages were still submenus. The options are the same.
-
 ### GENERAL
 | Option | Description |
 |---|---|
@@ -45,7 +43,7 @@ All options are set in the in-game menu (**Insert**), a window with 10 tabs. Eve
 | FPS limit | Caps the frame rate (off by default) |
 | Graphics settings | Opens the game graphics settings as a separate window (see below) |
 
-<p align="center"><img src="screenshots/iotd_gfx_menu_main.png" alt="Main menu"></p>
+<p align="center"><img src="screenshots/iotd_gfx_menu_main.png" alt="GENERAL tab" width="420"></p>
 
 #### Graphics settings
 The game's own graphics options, with more values than the game offers. Most of them take effect **immediately** in game; settings marked with `*` in the menu still need a restart. A hardware check prevents unsupported anti-aliasing or Z-buffer values.
@@ -68,7 +66,7 @@ The game's own graphics options, with more values than the game offers. Most of 
 | Z-buffer bits*, texture compression*, VSync*, triple buffer* | |
 | Skip gamepad scan* | Faster start without a gamepad |
 
-<p align="center"><img src="screenshots/iotd_gfx_menu_graphics.png" alt="Graphics settings"></p>
+<p align="center"><img src="screenshots/iotd_gfx_menu_graphics.png" alt="Game graphics settings" width="420"></p>
 
 ##### Default vs. maximum
 **ALL MAXIMUM** sets every value to the highest supported level, **DEFAULTS** goes back to the game defaults.
@@ -158,7 +156,7 @@ Controls up to which distance models are drawn in full detail. Objects are drawn
 | Mode | Fullscreen, window or borderless window. If fullscreen fails, the mod switches to a borderless window |
 | Preview | Shows the resulting HUD size; takes effect after a game restart |
 
-<p align="center"><img src="screenshots/iotd_gfx_menu_resolution.png" alt="Resolution and window menu"></p>
+<p align="center"><img src="screenshots/iotd_gfx_menu_resolution.png" alt="DISPLAY tab with tooltip" width="420"></p>
 
 #### Aspect ratios
 Same position, FOV 100 %. Thanks to **Hor+** a wider screen shows more to the left and right – nothing is cut off at the top or bottom. The HUD keeps its size and position at the screen edges.
@@ -191,7 +189,7 @@ Any resolution works in window mode, also when it does not match the monitor –
 | Terrain to view distance | Terrain is drawn up to the full view distance (on by default) |
 | Terrain update | Time budget for the terrain recalculation (target FPS or fixed ms) – prevents stutter |
 
-<p align="center"><img src="screenshots/iotd_gfx_menu_img-view.png" alt="Image and view menu"></p>
+<p align="center"><img src="screenshots/iotd_gfx_menu_img-view.png" alt="VIEW tab" width="420"></p>
 
 | Fog on | Fog off |
 |---|---|
@@ -206,7 +204,7 @@ Any resolution works in window mode, also when it does not match the monitor –
 | Frame time graph | Shows frame times as a graph |
 | Statistics | VRAM use / budget, RAM, address space of the 32-bit game (used / max), textures, buffers, draw calls and triangles per frame; position adjustable |
 
-<p align="center"><img src="screenshots/iotd_gfx_menu_hud-display-combined.png" alt="HUD and displays menu with frame time graph and statistics"><br><sub>Menu with frame time graph and statistics turned on</sub></p>
+<p align="center"><img src="screenshots/iotd_gfx_menu_hud-display.png" alt="HUD tab" width="420"></p>
 
 #### HUD scaling
 The original HUD has a fixed pixel size and gets tiny on high resolutions. The HUD size enlarges it in steps: the game works with a smaller internal resolution (shown in the image label, e.g. 640×360 at 300 %) and the mod scales it to the real screen. The 3D view stays sharp, as the screenshots show. Same position at 1920×1080:
@@ -235,7 +233,7 @@ The original HUD has a fixed pixel size and gets tiny on high resolutions. The H
 | Position 1–3 | Save the camera location and view direction to the INI and load it again, also after a restart – for screenshots from the same spot |
 | Free cam hint | Shows the controls on screen |
 
-<p align="center"><img src="screenshots/iotd_gfx_menu_freecam.png" alt="Free cam menu"></p>
+<p align="center"><img src="screenshots/iotd_gfx_menu_freecam.png" alt="CAMERA tab" width="420"></p>
 
 **Video:** free cam demo on YouTube
 
@@ -254,7 +252,7 @@ Takes effect immediately, in game only (not in menus). With reset button.
 
 Soft focus, tilt-shift, glow, color fringe and color style need the copied image and do not work with the game's MSAA anti-aliasing.
 
-<p align="center"><img src="screenshots/iotd_gfx_menu_colorcor.png" alt="Color correction menu"></p>
+<p align="center"><img src="screenshots/iotd_gfx_menu_colorcor.png" alt="COLOR tab" width="420"></p>
 
 | Off | Brightness 50 |
 |---|---|
@@ -271,7 +269,7 @@ Soft focus, tilt-shift, glow, color fringe and color style need the copied image
 | Settings in image | Writes the main graphics settings and HUD size into the image (off / small / large) – as in the screenshots on this page |
 | Label position | While the menu is open the label is shown and can be dragged with the mouse; click = back to the bottom left |
 
-<p align="center"><img src="screenshots/iotd_gfx_menu_screenshots.png" alt="Screenshots menu with label preview" width="600"></p>
+<p align="center"><img src="screenshots/iotd_gfx_menu_screenshots.png" alt="PHOTO tab with label preview" width="700"></p>
 
 `dragon_gfx-mod/tools/shrink_png.bat` makes the screenshots smaller without any quality loss (double-click, or drag files onto it).
 
@@ -285,6 +283,10 @@ While photo mode is on (**F8**), a separate panel with five tabs is shown. Time 
 | TILT-SHIFT | Tilt-shift with presets (MODEL KIT, CITY FROM ABOVE, FOREGROUND, HORIZON, SOFT, EXTREME), focus, width, strength, miniature look, tips for good shots |
 | EFFECTS | Color style, glow, color fringe, film grain, frame format bars (also in screenshots and time-lapses) |
 | TIME-LAPSE | See below |
+
+| SCENE | COLOR | TILT-SHIFT | EFFECTS | TIME-LAPSE |
+|---|---|---|---|---|
+| ![](screenshots/iotd_gfx_menu_photo-scene.png) | ![](screenshots/iotd_gfx_menu_photo-color.png) | ![](screenshots/iotd_gfx_menu_photo-tiltshift.png) | ![](screenshots/iotd_gfx_menu_photo-effects.png) | ![](screenshots/iotd_gfx_menu_photo-timelapse.png) |
 
 #### Time-lapse
 Records the scene in photo mode and saves it to `dragon_gfx-mod/screenshots`:
@@ -300,6 +302,8 @@ Character shadows are the biggest GPU cost of the game: every shadow caster is r
 | Dragon, creatures, lairs, civilians, humans/city | STD (by distance as in the game), 4096 … 128 (at most this size, smaller further away), or simple (no texture shadow). The number in brackets is how many casters of that type are in view |
 | Shadow steps | Number of shadow sizes the game creates (3 – 6). With 6 there are also 512, 256 and 128 – needed for small values. Restart needed |
 
+<p align="center"><img src="screenshots/iotd_gfx_menu_shadows.png" alt="SHADOWS tab" width="420"></p>
+
 ### MAP
 | Option | Description |
 |---|---|
@@ -311,7 +315,7 @@ Character shadows are the biggest GPU cost of the game: every shadow caster is r
 | Map copy | The mod draws the minimap from its own copies of the map images, so the CPU no longer waits for the graphics card (on by default, much higher FPS). Off = original, for comparison |
 | Minimap buffer | Fast (default) or old – the old way makes the CPU wait for the graphics card, only for comparison |
 
-<p align="center"><img src="screenshots/iotd_gfx_menu_minimap.png" alt="Minimap menu" width="600"></p>
+<p align="center"><img src="screenshots/iotd_gfx_menu_minimap.png" alt="MAP tab with minimap" width="640"></p>
 
 ### KEYS
 | Option | Description |
@@ -319,12 +323,10 @@ Character shadows are the biggest GPU cost of the game: every shadow caster is r
 | Keep mouse in window | The mouse cannot leave the game window |
 | Menu key | Key for the mod menu (default **Insert**) |
 
-<p align="center"><img src="screenshots/iotd_gfx_menu_controls.png" alt="Controls menu"></p>
+<p align="center"><img src="screenshots/iotd_gfx_menu_controls.png" alt="KEYS tab" width="420"></p>
 
 ### Debug page (DBG)
 Log, frame capture, CPU profiles and minimap texture export for troubleshooting. Normally leave everything off.
-
-<p align="center"><img src="screenshots/iotd_gfx_menu_debug.png" alt="Debug menu"></p>
 
 ## Files
 | File | Purpose |
