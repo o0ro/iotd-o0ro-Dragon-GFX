@@ -89,7 +89,7 @@ static void scat(char *d, const char *s) { scpy(d + slen(d), s); }
 /* --- Paths, log, INI --------------------------------------------------- */
 #define MODDIR "dragon_gfx-mod\\"   /* v45: mod folder in the game directory (formerly grafikmod) */
 static int g_nosave;   /* v0.97: mod folder / INI not writable */
-#define GFX_VNUM "0.98"   /* shown as v0.XX */
+#define GFX_VNUM "1.15"   /* shown as v0.XX */
 #define GFX_VER "v" GFX_VNUM
 static HMODULE g_self;
 static char g_dir[260], g_ini[300], g_log[300];
@@ -104,9 +104,28 @@ static int g_fc, g_fckey = 0x22, g_kdfc, g_fchelp = 1, g_tgtoff = 1, g_land_on =
 static char g_fckeyname[24]; static void fc_set(int on); static int g_fcslot = 1; static int fc_slot_read(int slot, int v[5]); static void fc_slot_save(int slot); static void fc_slot_load(int slot);   /* v0.82 */
 /* v0.79: photo mode (free cam frozen, clean image) and colour correction (slider index 0..10, 5 = neutral) */
 static int g_photo, g_photokey = 0x24 /*Home*/, g_kdph, g_cc_on, g_cc_b = 5, g_cc_c = 5, g_cc_w = 5, g_cc_v; static char g_phkeyname[24];
+static int g_es_seen;   /* v1.03: EmberSight menu window drawn last frame (v1.04: EmberSight hides the HUD itself) */
+static void (__stdcall *g_es_pass)(int); static void (__stdcall *g_es_keep)(void);   /* v1.05: EmberSight 0.05 - own displays never hidden, game HUD shown on the minimap tab */
+static int g_es_hub;   /* v1.06: EmberSight hub open (Free Cam input rests) */
 #define HUD_HIDDEN (g_hudoff || g_photo)
 /* v0.81: screenshot (g_shot counts down the frames until the capture, label: 0 off, 1 small, 2 large) */
 static int g_shot, g_shotkey = 0x78 /*F9*/, g_kdsh, g_shotlabel = 1; static char g_shkeyname[24];
+static int g_shot_tl;   /* v1.07: the running screenshot frame is a time-lapse frame */
+static const char *g_fcmsg; static int g_fcmsgt, g_fx_fail;   /* v1.07: forward (Free Cam messages, effect not possible) */
+#ifndef INVALID_HANDLE_VALUE
+#define INVALID_HANDLE_VALUE ((HANDLE)-1)
+#endif
+#ifndef GENERIC_WRITE
+#define GENERIC_WRITE 0x40000000
+#endif
+#ifndef CREATE_ALWAYS
+#define CREATE_ALWAYS 2
+#endif
+static int g_fx_mini = 4; static DWORD g_fx_markt;   /* v1.09: miniature look 0..10 (saturation, contrast, vignette with tilt-shift), focus band shown until */
+static int g_ph_style, g_ph_glow, g_ph_ca, g_ph_grain, g_ph_bars, g_ph_tab;   /* v1.10: photo mode only: colour style, glow, colour fringe, film grain 0..10, frame format, panel tab */
+static int g_cl_style, g_cl_glow, g_cl_ca, g_cl_grain, g_cl_bars;   /* v1.15: the same effects in normal play (COLOR tab, [Color], active with colour correction on) */
+#define EF(v) (g_photo ? g_ph_##v : g_cc_on ? g_cl_##v : 0)   /* v1.15: effect value in use: photo set in photo mode, else game set */
+static int g_fx_blur, g_fx_tilt, g_fx_tpos = 5, g_fx_tw = 3, g_fx_ts = 5;   /* v1.07: soft focus 0..10, tilt-shift on, focus 0..10 (top..bottom), sharp band 0..10, strength 0..10 */
 static int g_shl_x = -1, g_shl_y = -1, g_shl_box[4];   /* v0.86: label position (-1 = bottom left), last drawn box */
 
 static LONGLONG g_t0, g_tf;   /* time base for log timestamps */
@@ -285,7 +304,16 @@ static void init_paths(void)
         v = (int)GetPrivateProfileIntA("Color", "Warmth", 0, g_ini);     g_cc_w = v + 5;            /* -5..5 */
         v = (int)GetPrivateProfileIntA("Color", "Vignette", 0, g_ini);   g_cc_v = v / 10;           /* 0..100 % */
         if (g_cc_b < 0 || g_cc_b > 10) g_cc_b = 5; if (g_cc_c < 0 || g_cc_c > 10) g_cc_c = 5;
-        if (g_cc_w < 0 || g_cc_w > 10) g_cc_w = 5; if (g_cc_v < 0 || g_cc_v > 10) g_cc_v = 0; }
+        if (g_cc_w < 0 || g_cc_w > 10) g_cc_w = 5; if (g_cc_v < 0 || g_cc_v > 10) g_cc_v = 0;
+        g_fx_blur = GetPrivateProfileIntA("Color", "Blur", 0, g_ini); g_fx_tilt = GetPrivateProfileIntA("Color", "TiltShift", 0, g_ini) ? 1 : 0;   /* v1.07 */
+        g_fx_tpos = GetPrivateProfileIntA("Color", "TiltFocus", 5, g_ini); g_fx_tw = GetPrivateProfileIntA("Color", "TiltWidth", 3, g_ini); g_fx_ts = GetPrivateProfileIntA("Color", "TiltStrength", 5, g_ini);
+        g_fx_mini = GetPrivateProfileIntA("Color", "Miniature", 4, g_ini); if (g_fx_mini < 0 || g_fx_mini > 10) g_fx_mini = 4;   /* v1.09 */
+        g_ph_style = GetPrivateProfileIntA("Photo", "Style", 0, g_ini); g_ph_glow = GetPrivateProfileIntA("Photo", "Glow", 0, g_ini); g_ph_ca = GetPrivateProfileIntA("Photo", "Fringe", 0, g_ini);   /* v1.10 */
+        g_ph_grain = GetPrivateProfileIntA("Photo", "Grain", 0, g_ini); g_ph_bars = GetPrivateProfileIntA("Photo", "Format", 0, g_ini);
+        if (g_ph_style < 0 || g_ph_style > 6) g_ph_style = 0; if (g_ph_glow < 0 || g_ph_glow > 10) g_ph_glow = 0; if (g_ph_ca < 0 || g_ph_ca > 10) g_ph_ca = 0;
+        if (g_ph_grain < 0 || g_ph_grain > 10) g_ph_grain = 0; if (g_ph_bars < 0 || g_ph_bars > 7) g_ph_bars = 0;
+        g_cl_style = GetPrivateProfileIntA("Color", "Style", 0, g_ini); g_cl_glow = GetPrivateProfileIntA("Color", "Glow", 0, g_ini); g_cl_ca = GetPrivateProfileIntA("Color", "Fringe", 0, g_ini);   /* v1.15 */        g_cl_grain = GetPrivateProfileIntA("Color", "Grain", 0, g_ini); g_cl_bars = GetPrivateProfileIntA("Color", "Format", 0, g_ini);        if (g_cl_style < 0 || g_cl_style > 6) g_cl_style = 0; if (g_cl_glow < 0 || g_cl_glow > 10) g_cl_glow = 0; if (g_cl_ca < 0 || g_cl_ca > 10) g_cl_ca = 0;        if (g_cl_grain < 0 || g_cl_grain > 10) g_cl_grain = 0; if (g_cl_bars < 0 || g_cl_bars > 7) g_cl_bars = 0;
+        if (g_fx_blur < 0 || g_fx_blur > 10) g_fx_blur = 0; if (g_fx_tpos < 0 || g_fx_tpos > 10) g_fx_tpos = 5; if (g_fx_tw < 0 || g_fx_tw > 10) g_fx_tw = 3; if (g_fx_ts < 0 || g_fx_ts > 10) g_fx_ts = 5; }
     g_stat_on   = GetPrivateProfileIntA("Overlay", "Statistics", 0, g_ini) ? 1 : 0;   /* v0.68 (target circle switch removed, always hidden while HUD is off) */
     g_stat_x    = (int)GetPrivateProfileIntA("Overlay", "StatisticsX", -1, g_ini); g_stat_y = (int)GetPrivateProfileIntA("Overlay", "StatisticsY", -1, g_ini);   /* v0.69 */
     g_land_on   = GetPrivateProfileIntA("Graphics", "FullTerrain", 1, g_ini) ? 1 : 0;   /* v0.64 */
@@ -523,7 +551,7 @@ static void install_shc_patch(void)
    stage and sent with UpdateTexture into the next of 3 DEFAULT textures (last used 3 frames ago -> no wait).
    hk_STex binds that copy instead of the original, so the original is never uploaded. [Minimap] TexCopy (1 = on). */
 static void *g_dev3d;
-typedef struct { void *src, *stage, *ring[3]; UINT w, h, fmt, lv; int cur, bad; } MMT;
+typedef struct { void *src, *stage, *ring[3]; UINT w, h, fmt, lv; int cur, bad, valid; } MMT;   /* v1.00: valid = at least one copy done */
 static MMT g_mmt[2]; static int g_mmt_ok;
 typedef HRESULT (WINAPI *PFN_CTEX)(void*, UINT, UINT, UINT, DWORD, DWORD, DWORD, void**);
 typedef HRESULT (WINAPI *PFN_LRECT)(void*, UINT, int*, const void*, DWORD);
@@ -534,15 +562,17 @@ static void mmt_free(MMT *m)
     memset(m, 0, sizeof(*m));
 }
 static void mmt_release_all(void) { mmt_free(&g_mmt[0]); mmt_free(&g_mmt[1]); }
+static void mmt_fail(MMT *m, const char *what, HRESULT hr)   /* v1.00: fall back to the original texture, note why */
+{ char b[96]; m->bad = 1; m->valid = 0; wsprintfA(b, "Minimap-Kopie: %s fehlgeschlagen hr=0x%08X -> Original", what, hr); logw(b); }
 static void *mmt_cur(void *t)   /* copy to bind instead of t (or t itself) */
 {
     int i; if (!t || !g_mmt_on) return t;
-    for (i = 0; i < 2; i++) if (g_mmt[i].src == t && !g_mmt[i].bad && g_mmt[i].ring[g_mmt[i].cur]) return g_mmt[i].ring[g_mmt[i].cur];
+    for (i = 0; i < 2; i++) if (g_mmt[i].src == t && !g_mmt[i].bad && g_mmt[i].valid && g_mmt[i].ring[g_mmt[i].cur]) return g_mmt[i].ring[g_mmt[i].cur];   /* v1.00: only after a successful copy */
     return t;
 }
 static void mmt_update(MMT *m, void *src)
 {
-    DWORD sd[8]; UINT L, y, bpp, rows, rb; int i, ls[2], ld[2], nx;
+    DWORD sd[8]; UINT L, y, bpp, rows, rb; int i, ls[2], ld[2], nx; HRESULT hr;
     if (!src || !g_dev3d) return;
     if (src != m->src) { mmt_free(m); m->src = src; }
     if (m->bad) return;
@@ -559,13 +589,15 @@ static void mmt_update(MMT *m, void *src)
     bpp = m->fmt == 21 || m->fmt == 22 ? 4 : 2;
     for (L = 0; L < m->lv; L++) {
         rows = m->h >> L; rb = (m->w >> L) * bpp; if (!rows) rows = 1; if (!rb) rb = bpp;
-        if (((PFN_LRECT)VT(src)[16])(src, L, ls, 0, 0x10 /*READONLY*/) < 0) { m->bad = 1; return; }
-        if (((PFN_LRECT)VT(m->stage)[16])(m->stage, L, ld, 0, 0) < 0) { ((HRESULT (WINAPI *)(void*, UINT))VT(src)[17])(src, L); m->bad = 1; return; }
+        if ((hr = ((PFN_LRECT)VT(src)[16])(src, L, ls, 0, 0x10 /*READONLY*/)) < 0 || !ls[1]) { mmt_fail(m, "LockRect Original", hr); return; }
+        if ((hr = ((PFN_LRECT)VT(m->stage)[16])(m->stage, L, ld, 0, 0)) < 0 || !ld[1]) {
+            ((HRESULT (WINAPI *)(void*, UINT))VT(src)[17])(src, L); mmt_fail(m, "LockRect Kopie", hr); return; }
         for (y = 0; y < rows; y++) memcpy((BYTE *)ld[1] + y * ld[0], (const BYTE *)ls[1] + y * ls[0], rb);
         ((HRESULT (WINAPI *)(void*, UINT))VT(m->stage)[17])(m->stage, L); ((HRESULT (WINAPI *)(void*, UINT))VT(src)[17])(src, L);
     }
     nx = (m->cur + 1) % 3;
-    if (((HRESULT (WINAPI *)(void*, void*, void*))VT(g_dev3d)[29])(g_dev3d, m->stage, m->ring[nx]) >= 0) m->cur = nx;
+    if ((hr = ((HRESULT (WINAPI *)(void*, void*, void*))VT(g_dev3d)[29])(g_dev3d, m->stage, m->ring[nx])) >= 0) { m->cur = nx; m->valid = 1; }
+    else mmt_fail(m, "UpdateTexture", hr);   /* v1.00: never bind an empty copy */
 }
 static void __thiscall dg_mm_upd(void *self)
 {
@@ -876,8 +908,10 @@ typedef HRESULT (WINAPI *PFN_GetData)(void*, DWORD, void*, DWORD*, DWORD);
 /* two vtables (A/W) -> separate originals for each */
 static struct { void **vt; PFN_GetState st; PFN_GetData dt; PFN_vp caps; } g_divt[4];   /* v0.62: 4 (mouse + keyboard, A/W) */
 static int g_ndivt;
-static void *g_mouse;                 /* own overlay mouse device */
-static int g_mousemode;               /* 1 = game mouse blocked, overlay mouse active */
+static void *g_mouse;                 /* own mouse device (free cam, photo mode) */
+static int g_mousemode;               /* 1 = EmberSight overlay mouse active (game mouse blocked) */
+static void *g_esmouse; static int g_es_over;   /* v1.02: EmberSight's mouse device (never block it), cursor over a panel */
+static int g_es_inpan, g_es_inpan_n, g_es_us = 1; static float g_es_k = 1;   /* v1.13: cursor over an own panel (last frame), EmberSight unit and zoom */
 static struct { void *dev; int mouse; } g_devs[16]; static int g_ndevs;
 
 static int vt_idx(void *dev) { int i; for (i = 0; i < g_ndivt; i++) if (g_divt[i].vt == VT(dev)) return i; return -1; }
@@ -900,7 +934,7 @@ static HRESULT WINAPI hk_GetState(void *dev, DWORD cb, void *data)
     int vi = vt_idx(dev); HRESULT hr;
     if (vi < 0) return -1;
     hr = g_divt[vi].st(dev, cb, data);
-    if (hr >= 0 && (g_mousemode || g_fc) && dev != g_mouse && IS_MOUSE(dev, vi)) memset(data, 0, cb);
+    if (hr >= 0 && (g_mousemode || g_fc) && dev != g_mouse && dev != g_esmouse && IS_MOUSE(dev, vi)) memset(data, 0, cb);
     if (hr >= 0 && g_fc && IS_KBD(dev, vi)) memset(data, 0, cb);   /* v0.59: Free Cam -> game keyboard blocked */
     return hr;
 }
@@ -910,7 +944,7 @@ static HRESULT WINAPI hk_GetData(void *dev, DWORD cbo, void *rg, DWORD *inout, D
     int vi = vt_idx(dev); HRESULT hr;
     if (vi < 0) return -1;
     hr = g_divt[vi].dt(dev, cbo, rg, inout, fl);
-    if (hr >= 0 && (g_mousemode || g_fc) && rg && inout && dev != g_mouse && IS_MOUSE(dev, vi)) *inout = 0;
+    if (hr >= 0 && (g_mousemode || g_fc) && rg && inout && dev != g_mouse && dev != g_esmouse && IS_MOUSE(dev, vi)) *inout = 0;
     if (hr >= 0 && g_fc && inout && IS_KBD(dev, vi)) *inout = 0;
     return hr;
 }
@@ -981,22 +1015,7 @@ static void init_input(HWND wnd)
     wsprintfA(buf, "DInput-Hooks: %d VTable(s)", g_ndivt); logw(buf);
 }
 
-static int g_cx, g_cy, g_btn;         /* overlay cursor */
-static long g_accx, g_accy;
-static void read_overlay_mouse(void)
-{
-    DIMOUSE ms; int vi;
-    g_btn = 0;
-    if (!g_mouse || (vi = vt_idx(g_mouse)) < 0) return;
-    ((PFN_v)VT(g_mouse)[7])(g_mouse);                            /* Acquire */
-    if (g_divt[vi].st(g_mouse, sizeof(ms), &ms) < 0) return;
-    g_accx += ms.x * cfg.mspeed; g_accy += ms.y * cfg.mspeed;
-    g_cx += g_accx / 100; g_accx %= 100;
-    g_cy += g_accy / 100; g_accy %= 100;
-    if (g_cx < 0) g_cx = 0; if (g_cx > g_bbw - 1) g_cx = g_bbw - 1;
-    if (g_cy < 0) g_cy = 0; if (g_cy > g_bbh - 1) g_cy = g_bbh - 1;
-    g_btn = (ms.b[0] & 0x80) != 0;
-}
+static int g_cx, g_cy, g_btn;         /* overlay cursor (v1.02: from EmberSight, es_poll) */
 
 /* ======================================================================= */
 /* Virtual resolution (UI scaling) + frame capture */
@@ -1911,6 +1930,9 @@ static const BYTE *glyph(char c)
 }
 
 /* --- Drawing ----------------------------------------------------------- */
+#include "embersight.h"
+static ES_UI *g_esui;   /* v1.02: set while an EmberSight panel callback runs: rect/text go to EmberSight (UI coordinates) */
+static int g_es_bot;    /* v1.12: lowest point drawn by rect/text in the current panel (EmberSight sizes the window by it) */
 typedef struct { float x, y, z, rhw; DWORD col; } VTX;
 #define MAXV 6000
 static VTX g_v[MAXV]; static int g_nv;
@@ -1923,7 +1945,9 @@ static void flush(void)
 }
 static void rect(float x, float y, float w, float h, DWORD c)
 {
-    VTX *v; x -= 0.5f; y -= 0.5f;
+    VTX *v;
+    if (g_esui) { if ((int)(y + h) > g_es_bot) g_es_bot = (int)(y + h); g_esui->rect(g_esui, (int)x, (int)y, (int)w, (int)h, c); return; }
+    x -= 0.5f; y -= 0.5f;
     if (g_nv + 6 > MAXV) flush();
     v = &g_v[g_nv]; g_nv += 6;
     v[0].x = x;     v[0].y = y;     v[1].x = x + w; v[1].y = y;     v[2].x = x;     v[2].y = y + h;
@@ -1946,6 +1970,7 @@ static void seg(float ax, float ay, float bx, float by, float t, DWORD c)   /* l
 static void text(int x, int y, const char *s, DWORD c)
 {
     int s_ = g_s;
+    if (g_esui) { if (y + 7 * s_ > g_es_bot) g_es_bot = y + 7 * s_; g_esui->text(g_esui, x, y, s, c); return; }
     for (; *s; s++, x += 6 * s_) {
         const BYTE *g = glyph(*s); int r;
         if (!g) continue;
@@ -1957,18 +1982,6 @@ static void text(int x, int y, const char *s, DWORD c)
                 else b--;
             }
         }
-    }
-}
-static void cursor(int x, int y)
-{
-    int r, s = g_s > 1 ? g_s / 2 + 1 : 1;
-    for (r = 0; r < 12; r++) {
-        int w = r < 9 ? r + 1 : 12 - r;
-        rect((float)(x - s), (float)(y + r * s - s), (float)((w + 2) * s), (float)(3 * s), 0xFF000000);
-    }
-    for (r = 0; r < 12; r++) {
-        int w = r < 9 ? r + 1 : 12 - r;
-        rect((float)x, (float)(y + r * s), (float)(w * s), (float)s, 0xFFFFFFFF);
     }
 }
 
@@ -2223,9 +2236,38 @@ static void gset_all(int to_max)
 }
 static int g_click;   /* click edge in this frame */
 static int hit(int x, int y, int w, int h) { return g_mousemode && !g_block && g_cx >= x && g_cx < x + w && g_cy >= y && g_cy < y + h; }
+/* v1.01: a row button whose text has an on/off state ("LABEL: AN", "LABEL: OFF (!)") is drawn
+   as the trainer's switch: label left, green/grey switch right; clicking the row toggles. */
+static int onoff_split(const char *t, char *lab, int *on)
+{
+    static const char *const w[4] = { "AN", "ON", "AUS", "OFF" };
+    int i, k, n = slen(t);
+    for (i = n - 3; i >= 1; i--) {
+        if (t[i] != ':' || t[i + 1] != ' ') continue;
+        for (k = 0; k < 4; k++) {
+            int m = slen(w[k]), j;
+            for (j = 0; j < m && t[i + 2 + j] == w[k][j]; j++);
+            if (j == m && (t[i + 2 + m] == 0 || t[i + 2 + m] == ' ')) {
+                if (i > 60) return 0;
+                memcpy(lab, t, i); lab[i] = 0; scat(lab, t + i + 2 + m);
+                *on = k < 2; return 1;
+            }
+        }
+    }
+    return 0;
+}
 static int button(int x, int y, int w, int h, const char *t, int s)
 {
-    int over = hit(x, y, w, h), max = w / (6 * s); char b[64];
+    int over = hit(x, y, w, h), max = w / (6 * s), on; char b[64], lab[80];
+    if (w > 30 * 6 * s && onoff_split(t, lab, &on)) {
+        int sw = 22 * s, sh = 9 * s, sx = x + w - sw, sy = y + (h - sh) / 2, lm = (w - sw - 3 * s) / (6 * s);
+        if (lm > 0 && lm < 79 && slen(lab) > lm) lab[lm] = 0;
+        if (over) rect((float)x, (float)y, (float)w, (float)h, 0x30FFFFFF);
+        text(x, y + (h - 7 * s) / 2, lab, over ? 0xFFFFFFFF : 0xFFD0D0D0);
+        rect((float)sx, (float)sy, (float)sw, (float)sh, on ? 0xFF2E8B3A : 0xFF505050);
+        rect((float)(on ? sx + sw - sh + s : sx + s), (float)(sy + s), (float)(sh - 2 * s), (float)(sh - 2 * s), 0xFFF0F0F0);
+        return over && g_click;
+    }
     if (max > 0 && max < 64 && slen(t) > max) { memcpy(b, t, max); b[max] = 0; t = b; }   /* v0.73: never wider than the button */
     rect((float)x, (float)y, (float)w, (float)h, over ? 0xE0806030 : 0xC0403020);
     text(x + (w - slen(t) * 6 * s) / 2, y + (h - 7 * s) / 2, t, 0xFFFFE0A0);
@@ -2248,27 +2290,15 @@ static int text_wrap(int x, int y, int maxc, int lh, const char *t, DWORD c, int
     return lines;
 }
 
-/* submenu to the left of the main panel (if it does not fit on the left, to the right) */
-static void gmenu_rect(int px, int py, int pw, int s, int *rx, int *ry, int *rw, int *rh)
+/* v1.02: game graphics settings as their own EmberSight panel (gfx_game_panel); EmberSight draws frame and title */
+static void gfx_menu(int s)
 {
-    int pad = 4 * s, lh = 12 * s, w = 19 * 6 * s + 26 * 6 * s + 3 * pad, h = pad * 3 + lh * (NGSET + 5);
-    int x0 = px - w - 4 * s, y0 = py;
-    if (x0 < 0) x0 = px + pw + 4 * s;
-    if (x0 + w > g_bbw) x0 = g_bbw - w; if (x0 < 0) x0 = 0;
-    if (y0 + h > g_bbh) y0 = g_bbh - h; if (y0 < 0) y0 = 0;
-    *rx = x0; *ry = y0; *rw = w; *rh = h;
-}
-static void gfx_menu(int px, int py, int pw, int s)
-{
-    int pad = 4 * s, lh = 12 * s, lw = 19 * 6 * s, sw = 26 * 6 * s, w, i, any = 0;
-    int h, x0, y0, y;
+    ES_UI *u = g_esui;
+    int pad = 4 * s, lh = 12 * s, lw = 19 * 6 * s, sw = 26 * 6 * s, w = u->w + 2 * pad, i, any = 0;
+    int x0 = u->x - pad, y;
     char l[48]; const char *tip = 0;
     if (!g_gloaded) gset_load();
-    gmenu_rect(px, py, pw, s, &x0, &y0, &w, &h);
-    rect((float)x0, (float)y0, (float)w, (float)h, 0xC8000000);
-    rect((float)x0, (float)y0, (float)w, (float)(lh + pad), 0xC0302818);
-    y = y0 + pad;
-    text(x0 + pad, y, TR("GRAFIK-EINSTELLUNGEN DES SPIELS", "GAME GRAPHICS SETTINGS"), 0xFFE0A040); y += lh + pad;
+    y = u->top;
     for (i = 0; i < NGSET; i++) {
         const GSET *g = &gset[i]; int cx = x0 + 2 * pad + lw, cy = y + 1 * s, st;
         if (hit(x0, y, w, lh)) { tip = TR(gtip[i], gtip_en[i]); rect((float)x0, (float)y, (float)w, (float)lh, 0x40FFFFFF); }
@@ -2276,7 +2306,7 @@ static void gfx_menu(int px, int py, int pw, int s)
         if (g_gchg[i]) { text(x0 + pad + lw - 6 * s, y + 2 * s, "*", 0xFFFFD060); any = 1; }
         if (g->type == 'b') {                                         /* switch */
             int on = g_gcur[i] == 1, bw = 7 * 6 * s;
-            rect((float)cx, (float)cy, (float)bw, (float)(9 * s), on ? 0xFF2E7D32 : 0xFF5A2A2A);
+            rect((float)cx, (float)cy, (float)bw, (float)(9 * s), on ? 0xFF2E8B3A : 0xFF505050);
             text(cx + s * 3, cy + s, on ? TR("AN", "ON") : TR("AUS", "OFF"), 0xFFFFFFFF);
             if (hit(cx, cy, bw, 9 * s) && g_click) { g_gcur[i] = on ? 0 : 1; gset_write(i); }
         } else {                                                      /* step slider */
@@ -2298,16 +2328,9 @@ static void gfx_menu(int px, int py, int pw, int s)
     y += lh + pad;
     text(x0 + pad, y, any ? TR("* = WIRKT ERST NACH NEUSTART DES SPIELS", "* = TAKES EFFECT AFTER A GAME RESTART") : TR("AENDERUNGEN OHNE * WIRKEN SOFORT", "CHANGES WITHOUT * APPLY IMMEDIATELY"), any ? 0xFFFFD060 : 0xFF909090);
     if (g_valmsg[0]) text(x0 + pad, y + lh, g_valmsg, 0xFFFF7060);
-    if (tip) {                                                        /* help text below (or above) the menu */
-        int maxc = (w - 2 * pad) / (6 * s), tl = 9 * s, n = text_wrap(0, 0, maxc, tl, tip, 0, 0);
-        int th = n * tl + 2 * pad, ty = y0 + h + 2 * s;
-        if (ty + th > g_bbh) ty = y0 - th - 2 * s; if (ty < 0) ty = 0;
-        rect((float)x0, (float)ty, (float)w, (float)th, 0xE8101820);
-        rect((float)x0, (float)ty, (float)(2 * s), (float)th, 0xFFE0A040);
-        text_wrap(x0 + pad, ty + pad, maxc, tl, tip, 0xFFF0F0F0, 1);
-    }
+    u->y = y + (g_valmsg[0] ? 2 * lh : lh);
+    if (tip) u->tooltip(u, tip);
 }
-
 /* ======================================================================= */
 /* Hardware check of the game settings (before its device init) */
 /* ZBufferDepth 32 -> the game only accepts D32 (0x4B3BB1) -> aborts without */
@@ -2374,6 +2397,7 @@ static void validate_settings(void *d3d)
 }
 
 static char g_keyname[24]; static int g_keycap;   /* v0.46: 1 = waiting for a new menu key */
+static void key_text(int vk, char *out, int n);   /* v1.11 */
 static void tip_box(int x0, int y0, int w, int h, int s, const char *tip)   /* v37: help text below (or above) a panel */
 {
     int pad = 4 * s, maxc = (w - 2 * pad) / (6 * s), tl = 9 * s, n = text_wrap(0, 0, maxc, tl, tip, 0, 0);
@@ -2403,49 +2427,53 @@ static int shc_lods_now(void) { const BYTE *app = *(const BYTE **)0x65AF70, *mr;
 static int shc_ts_now(void) { const BYTE *app = *(const BYTE **)0x65AF70, *mr; return app && (mr = *(const BYTE **)(app + 0x48)) ? *(const int *)(mr + 0x2B8) : 0; }
 static void res_sel_wh(int i, int *w, int *h)   /* v0.70: resolution for a list slot (0 = desktop, NRES = custom from the INI) */
 { if (i >= NRES) { *w = g_res_cw; *h = g_res_ch; } else if (i <= 0) { *w = GetSystemMetrics(0); *h = GetSystemMetrics(1); } else { *w = res_list[i][0]; *h = res_list[i][1]; } }
+typedef struct { BYTE k, de, lift; DWORD tint; const char *de_, *en; } PH_STY;
+static const PH_STY ph_sty[] = {
+    { 0, 0, 0, 0, "NORMAL", "NORMAL" }, { 255, 1, 0, 0, "SCHWARZWEISS", "BLACK + WHITE" }, { 255, 1, 0, 0x88765C, "SEPIA", "SEPIA" },
+    { 110, 0, 0, 0, "KRAEFTIG", "VIVID" }, { 120, 1, 20, 0x84807A, "VERBLASST", "FADED" }, { 80, 1, 0, 0x707C8C, "KUEHL", "COOL" },
+    { 50, 0, 0, 0x8C8068, "GOLDEN", "GOLDEN" } };
+#define NPHSTY ((int)(sizeof(ph_sty) / sizeof(ph_sty[0])))
+static const struct { float a; const char *name; } ph_fmt[] = { { 0, "" }, { 2.39f, "2.39:1 KINO" }, { 2.0f, "2:1" }, { 1.85f, "1.85:1" },
+    { 4.0f / 3.0f, "4:3" }, { 1.0f, "1:1" }, { 0.8f, "4:5" }, { 0.5625f, "9:16" } };
+#define NPHFMT ((int)(sizeof(ph_fmt) / sizeof(ph_fmt[0])))
 static void ui(int s)
 {
-    char l[64]; int pad = 4 * s, lh = 10 * s, w = 30 * 6 * s + 2 * pad, y, x0, y0, ry, bw = w - 2 * pad, bh = lh + 2 * s;
+    /* v1.02: drawn as EmberSight panel (gfx_panel): frame, header (title, DBG, DE/EN, ZOOM), tabs, footer,
+       tooltip and mouse come from embersight.dll; coordinates are EmberSight UI coordinates */
+    ES_UI *u = g_esui;
+    char l[80]; int pad = 4 * s, lh = 10 * s, w = u->w + 2 * pad, y, x0 = u->x - pad, ry, bw = w - 2 * pad, bh = lh + 2 * s;
     int fps = fps_steps[cfg.step], st, tx, tw;
-    static int prevbtn, lasth;
-    int h = lasth > 0 ? lasth : pad * 2 + lh * 13 + 42 * s;
     const char *tip = 0;
-    g_click = g_mousemode && g_btn && !prevbtn && !g_drag; prevbtn = g_btn;
     int a100 = g_bbh ? g_bbw * 100 / g_bbh : 0;
-    static int dragdx, dragdy;
+    g_click = u->click && !g_drag;
 #define ON_OFF(v) ((v) ? TR("AN", "ON") : TR("AUS", "OFF"))
 #define ROWTIP(yy, hh, de, en) if (hit(x0, (yy), w, (hh))) tip = TR(de, en)
 
-    /* position: -1 = automatic (right, 20 % from the top) */
-    x0 = cfg.x < 0 ? g_bbw - w - 10 : cfg.x;
-    y0 = cfg.y < 0 ? g_bbh / 5 : cfg.y;
-    if (g_drag == 8) { x0 = g_cx - dragdx; y0 = g_cy - dragdy; }
-    if (x0 > g_bbw - w) x0 = g_bbw - w; if (x0 < 0) x0 = 0;
-    if (y0 > g_bbh - h) y0 = g_bbh - h; if (y0 < 0) y0 = 0;
     tx = x0 + pad + 3 * s; tw = w - 2 * pad - 6 * s;
     g_block = 0;
-    if (g_gmenu && g_mousemode && g_drag != 8) { int mx, my, mw, mh; gmenu_rect(x0, y0, w, s, &mx, &my, &mw, &mh);
-        g_block = g_cx >= mx && g_cx < mx + mw && g_cy >= my && g_cy < my + mh && !(g_drag & 0xFF); }
+    if (u->hbutton(u, "DBG", g_sub == 6)) g_sub = g_sub == 6 ? 0 : 6;
+    y = u->top;
 
-    rect((float)x0, (float)y0, (float)w, (float)h, 0xB0000000);
-    rect((float)x0, (float)y0, (float)w, (float)(lh + pad), g_drag == 8 ? 0xD0605020 : 0xC0302818);   /* title bar = drag handle */
-    y = y0 + pad;
-    text(x0 + pad, y, "DRAGON GFX", 0xFFE0A040); text(x0 + pad + 11 * 6 * s, y, "V" GFX_VNUM, 0xFF909090);   /* v45: Version */
-    {   /* v37: right side of the title bar: menu smaller / larger, language */
-        int sb = 3 * 6 * s, lb = 4 * 6 * s, by = y0 + s, bhh = lh + pad - 2 * s, bx = x0 + w - pad - lb - 2 * (sb + 2 * s);
-        if (button(bx, by, sb, bhh, "-", s)) { cfg.scale = s > 1 ? s - 1 : 1; save_ini_int("Overlay", "Scale", cfg.scale); }
-        if (hit(bx, by, sb, bhh)) tip = TR("MENUE VERKLEINERN (SCHRIFTGROESSE).", "MAKE THIS MENU SMALLER (FONT SIZE).");
-        if (button(bx + sb + 2 * s, by, sb, bhh, "+", s)) { cfg.scale = s < 8 ? s + 1 : 8; save_ini_int("Overlay", "Scale", cfg.scale); }
-        if (hit(bx + sb + 2 * s, by, sb, bhh)) tip = TR("MENUE VERGROESSERN (SCHRIFTGROESSE).", "MAKE THIS MENU LARGER (FONT SIZE).");
-        if (button(bx + 2 * (sb + 2 * s), by, lb, bhh, TR("DE", "EN"), s)) { g_lang = !g_lang; save_ini_int("Overlay", "Language", g_lang); g_keyname[0] = g_hudkeyname[0] = g_fckeyname[0] = g_phkeyname[0] = g_shkeyname[0] = 0; }
-        if (hit(bx + 2 * (sb + 2 * s), by, lb, bhh)) tip = TR("SPRACHE: DEUTSCH. KLICK = ENGLISCH.", "LANGUAGE: ENGLISH. CLICK = GERMAN.");
-        if (g_mousemode && g_btn && !g_drag && !g_block && g_cx >= x0 && g_cx < bx - s && g_cy >= y0 && g_cy < y0 + lh + pad)
-            { g_drag = 8; dragdx = g_cx - x0; dragdy = g_cy - y0; }
-        if (hit(x0, y0, bx - x0 - s, lh + pad)) tip = TR("TITELLEISTE ZIEHEN, UM DAS MENUE ZU VERSCHIEBEN.", "DRAG THE TITLE BAR TO MOVE THIS MENU.");
+    {   /* v1.02: tabs of EmberSight; debug = DBG button in the header */
+        static const struct { signed char id; const char *de, *en, *tde, *ten; } tb[10] = {
+            { 0, "GRAFIK", "GENERAL", "FPS, FPS-LIMIT UND DIE GRAFIK-EINSTELLUNGEN DES SPIELS.", "FPS, FPS LIMIT AND THE GAME'S GRAPHICS SETTINGS." },
+            { 7, "ANZEIGE", "DISPLAY", "AUFLOESUNG UND FENSTERMODUS. WIRKT NACH NEUSTART DES SPIELS.", "RESOLUTION AND WINDOW MODE. TAKES EFFECT AFTER A GAME RESTART." },
+            { 1, "BILD", "VIEW", "SICHTFELD (FOV), NEBEL, GELAENDE-SICHTWEITE UND GELAENDE-NEUBERECHNUNG.", "FIELD OF VIEW, FOG, TERRAIN VIEW DISTANCE AND TERRAIN UPDATE." },
+            { 2, "HUD", "HUD", "HUD-GROESSE, HUD-TASTE, INFOLEISTE, FRAMETIME-GRAPH UND STATISTIK.", "HUD SIZE, HUD KEY, INFO BAR, FRAME TIME GRAPH AND STATISTICS." },
+            { 3, "KAMERA", "CAMERA", "FREIE KAMERA: AN/AUS, TASTE, HINWEIS UND POSITIONEN.", "FREE CAMERA: ON/OFF, KEY, HINT AND POSITIONS." },
+            { 8, "FARBE", "COLOR", "HELLIGKEIT, KONTRAST, FARBWAERME UND VIGNETTE. WIRKT SOFORT, NUR IM SPIEL.", "BRIGHTNESS, CONTRAST, COLOR WARMTH AND VIGNETTE. IMMEDIATE, IN GAME ONLY." },
+            { 9, "FOTO", "PHOTO", "SCREENSHOT-TASTE, FOTOMODUS UND INFOFELD MIT DEN EINSTELLUNGEN.", "SCREENSHOT KEY, PHOTO MODE AND THE SETTINGS LABEL." },
+            { 10, "SCHATTEN", "SHADOWS", "HOECHSTE SCHATTEN-AUFLOESUNG JE TYP (DRACHE, KREATUREN, HOEHLEN, ZIVILISTEN, MENSCHEN).", "MAXIMUM SHADOW RESOLUTION PER TYPE (DRAGON, CREATURES, LAIRS, CIVILIANS, HUMANS)." },
+            { 4, "KARTE", "MAP", "POSITION, GROESSE, KOORDINATEN, KONTUR UND KARTEN-KOPIE DER MINIMAP.", "MINIMAP POSITION, SIZE, COORDINATES, OUTLINE AND MAP COPY." },
+            { 5, "TASTEN", "KEYS", "MAUS IM FENSTER HALTEN UND TASTE FUER DIESES MENUE.", "KEEP MOUSE IN WINDOW AND KEY FOR THIS MENU." } };
+        const char *nm[10], *tp[10]; int t, cur = -1, c;
+        for (t = 0; t < 10; t++) { nm[t] = TR(tb[t].de, tb[t].en); tp[t] = TR(tb[t].tde, tb[t].ten); if (tb[t].id == g_sub) cur = t; }
+        u->y = y; c = u->tabs(u, nm, tp, 10, cur); y = u->y;
+        if (c != cur && c >= 0 && c < 10) g_sub = tb[c].id;
+        if (g_sub == 6) { text(x0 + pad, y, "DEBUG", 0xFFFFB060); y += lh + 2 * s; }
     }
-    y += lh + 2 * s;
 
-    if (g_nosave) { text(x0 + pad, y, TR("SPEICHERN NICHT MOEGLICH", "SETTINGS CANNOT BE SAVED"), 0xFFFF6040); y += lh; }   /* v0.97: mod folder not writable */
+    if (g_sub == 0) {   /* --- 0: general (v1.01 tab) --- */
     wsprintfA(l, "FPS %d.%d  (%d.%d MS)", g_fps10 / 10, g_fps10 % 10, g_ms10 / 10, g_ms10 % 10);
     text(x0 + pad, y, l, 0xFFFFFFFF); y += lh;
     wsprintfA(l, TR("AUFLOESUNG %dX%d (%d.%02d:1)", "RESOLUTION %dX%d (%d.%02d:1)"), g_bbw, g_bbh, a100 / 100, a100 % 100);
@@ -2459,17 +2487,15 @@ static void ui(int s)
     ROWTIP(ry, y - ry, "BEGRENZT DIE BILDRATE. SPART STROM UND HAELT DIE BILDZEIT GLEICHMAESSIG. AUS = UNBEGRENZT.",
                        "LIMITS THE FRAME RATE. SAVES POWER AND KEEPS FRAME TIMES EVEN. OFF = UNLIMITED.");
 
-    /* v0.69: menu cleaned up - graphics settings at the top, below them fold-out submenus (only one open at a time, g_sub) */
     if (button(x0 + pad, y, bw, bh, g_gmenu ? TR("< GRAFIK SCHLIESSEN", "< CLOSE GRAPHICS") : TR("GRAFIK-EINSTELLUNGEN >", "GRAPHICS SETTINGS >"), s)) g_gmenu = !g_gmenu;
     ROWTIP(y, bh, "OEFFNET DIE GRAFIKOPTIONEN DES SPIELS (QUALITAET, SCHATTEN, SICHTWEITE, KANTENGLAETTUNG ...). DIE MEISTEN WIRKEN ERST NACH NEUSTART DES SPIELS.",
                   "OPENS THE GAME'S GRAPHICS OPTIONS (QUALITY, SHADOWS, VIEW DISTANCE, ANTI-ALIASING ...). MOST TAKE EFFECT AFTER A GAME RESTART.");
-    y += lh + 8 * s;
-#define SUBHDR(id, de, en, tde, ten) \
-    if (button(x0 + pad, y, bw, bh, g_sub == (id) ? TR("< " de, "< " en) : TR(de " >", en " >"), s)) g_sub = g_sub == (id) ? 0 : (id); \
-    ROWTIP(y, bh, tde, ten); y += lh + 4 * s; y1 = y
-#define SUBEND() y += 2 * s; rect((float)(x0 + pad), (float)(y1 - 2 * s), (float)(2 * s), (float)(y - y1 - 2 * s), 0xFFE0A040)
+    y += lh + 4 * s;
+    }
+#define SUBHDR(id, de, en, tde, ten) y1 = y   /* v1.01: tabs above replace the fold-out headers */
+#define SUBEND() (void)y1
     {
-    int ix = x0 + pad + 4 * s, iw = bw - 4 * s, itx = tx + 4 * s, itw = tw - 4 * s, y1;
+    int ix = x0 + pad, iw = bw, itx = tx, itw = tw, y1;
 
     /* --- 7: resolution and window (v0.70, takes effect after restart) --- */
     SUBHDR(7, "AUFLOESUNG UND FENSTER", "RESOLUTION AND WINDOW", "AUFLOESUNG UND FENSTERMODUS (VOLLBILD, FENSTER, RANDLOSES FENSTER). WIRKT NACH NEUSTART DES SPIELS.", "RESOLUTION AND WINDOW MODE (FULLSCREEN, WINDOW, BORDERLESS WINDOW). TAKES EFFECT AFTER A GAME RESTART.");
@@ -2653,6 +2679,41 @@ static void ui(int s)
               "PLUS = WAERMER (WENIGER BLAU, GOLDENER), MINUS = KUEHLER (WENIGER ROT).", "PLUS = WARMER (LESS BLUE, MORE GOLDEN), MINUS = COOLER (LESS RED).");
         CCROW(0x1000000, g_cc_v, "VIGNETTE: %d%%", "VIGNETTE: %d%%", g_cc_v * 10,
               "DUNKELT DIE BILDRAENDER AB UND LENKT DEN BLICK IN DIE MITTE.", "DARKENS THE EDGES OF THE IMAGE AND DRAWS THE EYE TO THE CENTER.");
+        CCROW(0x2000000, g_fx_blur, "WEICHZEICHNER: %d", "SOFT FOCUS: %d", g_fx_blur,   /* v1.07 */
+              "ZEICHNET DAS GANZE BILD WEICH (0 = AUS). WIRKT NICHT MIT KANTENGLAETTUNG (MSAA) DES SPIELS.", "BLURS THE WHOLE IMAGE (0 = OFF). DOES NOT WORK WITH THE GAME'S ANTI-ALIASING (MSAA).");
+        wsprintfA(l, TR("TILT-SHIFT: %s", "TILT-SHIFT: %s"), ON_OFF(g_fx_tilt));
+        if (button(ix, y, iw, bh, l, s)) { g_fx_tilt = !g_fx_tilt; save_ini_int("Color", "TiltShift", g_fx_tilt); }
+        ROWTIP(y, bh, "MINIATUR-EFFEKT: OBEN UND UNTEN UNSCHARF, EIN SCHARFER STREIFEN BLEIBT. WIRKT NICHT MIT KANTENGLAETTUNG (MSAA).",
+                      "MINIATURE EFFECT: TOP AND BOTTOM BLURRED, A SHARP BAND STAYS. DOES NOT WORK WITH ANTI-ALIASING (MSAA).");
+        y += lh + 4 * s;
+        CCROW(0x4000000, g_fx_tpos, "TILT FOKUS: %d%%", "TILT FOCUS: %d%%", g_fx_tpos * 10,
+              "HOEHE DES SCHARFEN STREIFENS: 0 % = OBEN, 100 % = UNTEN.", "HEIGHT OF THE SHARP BAND: 0 % = TOP, 100 % = BOTTOM.");
+        CCROW(0x8000000, g_fx_tw, "TILT BREITE: %d", "TILT WIDTH: %d", g_fx_tw,
+              "BREITE DES SCHARFEN STREIFENS.", "WIDTH OF THE SHARP BAND.");
+        CCROW(0x10000000, g_fx_ts, "TILT STAERKE: %d", "TILT STRENGTH: %d", g_fx_ts,
+              "WIE STARK OBEN UND UNTEN UNSCHARF WERDEN.", "HOW STRONGLY TOP AND BOTTOM ARE BLURRED.");
+        CCROW(0x20000000, g_fx_mini, "MINIATUR-LOOK: %d", "MINIATURE LOOK: %d", g_fx_mini,   /* v1.09 */
+              "MIT TILT-SHIFT: KRAEFTIGERE FARBEN, MEHR KONTRAST UND DUNKLE RAENDER WIE BEI EINEM MODELL (0 = AUS).", "WITH TILT-SHIFT: STRONGER COLORS, MORE CONTRAST AND DARK EDGES LIKE A MODEL (0 = OFF).");
+        /* v1.15: the photo mode effects in normal play (own values in [Color]; photo mode keeps its own) */
+        text(ix, y, TR("EFFEKTE IM SPIEL (FOTOMODUS HAT EIGENE WERTE)", "EFFECTS IN GAME (PHOTO MODE HAS ITS OWN VALUES)"), 0xFFFFB060); y += lh + 2 * s;
+        wsprintfA(l, TR("FARBSTIL: %s", "COLOR STYLE: %s"), TR(ph_sty[g_cl_style].de_, ph_sty[g_cl_style].en));
+        if (button(ix, y, iw, bh, l, s)) { g_cl_style = (g_cl_style + 1) % NPHSTY; save_ini_int("Color", "Style", g_cl_style); }
+        ROWTIP(y, bh, "KLICK = NAECHSTER FARBSTIL: NORMAL, SCHWARZWEISS, SEPIA, KRAEFTIG, VERBLASST, KUEHL, GOLDEN. SCHWARZWEISS, SEPIA UND KRAEFTIG WIRKEN NICHT MIT MSAA.",
+                      "CLICK = NEXT COLOR STYLE: NORMAL, BLACK + WHITE, SEPIA, VIVID, FADED, COOL, GOLDEN. BLACK + WHITE, SEPIA AND VIVID DO NOT WORK WITH MSAA.");
+        y += lh + 4 * s;
+        CCROW(0x40000000, g_cl_glow, "LEUCHTEN: %d", "GLOW: %d", g_cl_glow,
+              "HELLE STELLEN STRAHLEN WEICH AUS (BLOOM, 0 = AUS). WIRKT NICHT MIT MSAA.", "BRIGHT AREAS GLOW SOFTLY (BLOOM, 0 = OFF). DOES NOT WORK WITH MSAA.");
+        CCROW((int)0x80000000, g_cl_ca, "FARBSAUM: %d", "COLOR FRINGE: %d", g_cl_ca,
+              "ROT UND BLAU LEICHT VERSETZT WIE BEI EINEM OBJEKTIV (0 = AUS). WIRKT NICHT MIT MSAA.", "RED AND BLUE SLIGHTLY OFFSET LIKE A LENS (0 = OFF). DOES NOT WORK WITH MSAA.");
+        CCROW((int)0xC0000000, g_cl_grain, "FILMKORN: %d", "FILM GRAIN: %d", g_cl_grain,
+              "FEINES BEWEGTES RAUSCHEN WIE AUF FILM (0 = AUS).", "FINE MOVING NOISE LIKE ON FILM (0 = OFF).");
+        wsprintfA(l, TR("BILDFORMAT: %s", "FRAME FORMAT: %s"), g_cl_bars ? ph_fmt[g_cl_bars].name : TR("VOLLBILD", "FULL SCREEN"));
+        if (button(ix, y, iw, bh, l, s)) { g_cl_bars = (g_cl_bars + 1) % NPHFMT; save_ini_int("Color", "Format", g_cl_bars); }
+        ROWTIP(y, bh, "KLICK = NAECHSTES FORMAT: SCHWARZE BALKEN FUER KINO-LOOK (2.39:1 USW.). VOLLBILD = AUS.",
+                      "CLICK = NEXT FORMAT: BLACK BARS FOR A CINEMA LOOK (2.39:1 ETC.). FULL SCREEN = OFF.");
+        y += lh + 4 * s;
+        if (!g_cc_on && (g_cl_style || g_cl_glow || g_cl_ca || g_cl_grain || g_cl_bars)) { text(ix, y, TR("WIRKT NUR MIT FARBKORREKTUR: AN", "ONLY WITH COLOR CORRECTION: ON"), 0xFFFF8060); y += lh + 2 * s; }
+        else if (g_fx_fail && (g_cl_style || g_cl_glow || g_cl_ca)) { text(ix, y, TR("LEUCHTEN/FARBSAUM/FARBSTIL: NICHT MIT MSAA", "GLOW/FRINGE/STYLE: NOT WITH MSAA"), 0xFFFF8060); y += lh + 2 * s; }
 #undef CCROW
         if (button(ix, y, iw, bh, TR("ZURUECKSETZEN", "RESET"), s)) { g_cc_b = g_cc_c = g_cc_w = 5; g_cc_v = 0;
             save_ini_int("Color", "Brightness", 0); save_ini_int("Color", "Contrast", 100); save_ini_int("Color", "Warmth", 0); save_ini_int("Color", "Vignette", 0); }
@@ -2718,7 +2779,7 @@ static void ui(int s)
 
     /* --- 4: Minimap (v35/v37) --- */
     SUBHDR(4, "MINIMAP", "MINIMAP", "EINSTELLUNGEN FUER DIE MINIMAP (POSITION, GROESSE, KOORDINATEN, FLUGBEGRENZUNG).", "MINIMAP SETTINGS (POSITION, SIZE, COORDINATES, FLIGHT BOUNDARY).");
-    g_mmenu = g_sub == 4;
+    g_mmenu = g_sub == 4; if (g_mmenu && g_es_keep) g_es_keep();   /* v1.05: show the game HUD (minimap) while its settings are open */
     if (g_mmenu) {
         static const char *ecken_de[5] = { "ORIGINAL", "OBEN LINKS", "OBEN RECHTS", "UNTEN LINKS", "UNTEN RECHTS" };
         static const char *ecken_en[5] = { "ORIGINAL", "TOP LEFT", "TOP RIGHT", "BOTTOM LEFT", "BOTTOM RIGHT" };
@@ -2807,7 +2868,8 @@ static void ui(int s)
         y += lh + 4 * s;
         /* v0.46: rebind the menu key (click -> next key pressed, ESC = cancel; polled in poll_keys) */
         if (g_keycap == 1) wsprintfA(l, TR("TASTE DRUECKEN (ESC=ABBRUCH)", "PRESS A KEY (ESC = CANCEL)"));
-        else wsprintfA(l, TR("MENUE-TASTE: %s", "MENU KEY: %s"), g_keyname[0] ? g_keyname : TR("EINFG", "INSERT"));
+        else { if (!g_keyname[0]) key_text(cfg.key, g_keyname, sizeof(g_keyname));   /* v1.11: name was only refilled by the info bar */
+               wsprintfA(l, TR("MENUE-TASTE: %s", "MENU KEY: %s"), g_keyname); }
         { int k; for (k = 0; l[k]; k++) if (l[k] >= 'a' && l[k] <= 'z') l[k] -= 32; }
         if (button(ix, y, iw, bh, l, s)) g_keycap = g_keycap == 1 ? 0 : 1;
         ROWTIP(y, bh, "KLICK, DANN DIE NEUE TASTE DRUECKEN, MIT DER DIESES MENUE GEOEFFNET UND GESCHLOSSEN WIRD. ESC = ABBRUCH. ENDE UND BILD AUF SIND BELEGT (FRAME-AUFNAHME, TRAINER). AM BESTEN EINE TASTE WAEHLEN, DIE DAS SPIEL NICHT NUTZT.",
@@ -2860,35 +2922,10 @@ static void ui(int s)
 #undef SUBHDR
 #undef SUBEND
 
-    {   int inpanel = g_cx >= x0 && g_cx < x0 + w && g_cy >= y0 && g_cy < y0 + h;
-        if (g_mm_seen && g_mm_on) {   /* drag the minimap: mouse on the minimap (outside the panel) */
-            static int mdx, mdy;
-            float mx0 = MMX(g_mm_box[0]) * g_sx, my0 = MMY(g_mm_box[1]) * g_sy, mw = (g_mm_box[2] - g_mm_box[0]) * g_mm_sc * g_sx, mh = (g_mm_box[3] - g_mm_box[1]) * g_mm_sc * g_sy;
-            if (g_mousemode && g_btn && !g_drag && !g_block && !inpanel && g_cx >= mx0 && g_cx < mx0 + mw && g_cy >= my0 && g_cy < my0 + mh)
-                { g_drag = 16; mdx = g_cx - (int)mx0; mdy = g_cy - (int)my0; }
-            if (g_drag == 16) {
-                int bw2 = (int)((g_mm_box[2] - g_mm_box[0]) * g_mm_sc), bh2 = (int)((g_mm_box[3] - g_mm_box[1]) * g_mm_sc);
-                g_mm_x = (int)((g_cx - mdx) / g_sx); g_mm_y = (int)((g_cy - mdy) / g_sy);
-                if (g_mm_x > g_gw - bw2) g_mm_x = g_gw - bw2; if (g_mm_x < 0) g_mm_x = 0;
-                if (g_mm_y > g_gh - bh2) g_mm_y = g_gh - bh2; if (g_mm_y < 0) g_mm_y = 0;
-            }
-        }
-        if (g_stat_on && g_stat_box[2]) {   /* v0.69: drag the statistics */
-            static int sdx, sdy;
-            int over = g_cx >= g_stat_box[0] && g_cx < g_stat_box[0] + g_stat_box[2] && g_cy >= g_stat_box[1] && g_cy < g_stat_box[1] + g_stat_box[3];
-            if (g_mousemode && g_btn && !g_drag && !g_block && !inpanel && over) { g_drag = 0x80000; sdx = g_cx - g_stat_box[0]; sdy = g_cy - g_stat_box[1]; }
-            if (g_drag == 0x80000) { g_stat_x = g_cx - sdx; g_stat_y = g_cy - sdy; if (g_stat_x < 0) g_stat_x = 0; if (g_stat_y < 0) g_stat_y = 0; }
-            if (g_mousemode && !g_drag && !inpanel && over) tip = TR("STATISTIK: MIT GEDRUECKTER MAUSTASTE VERSCHIEBEN.", "STATISTICS: HOLD THE MOUSE BUTTON TO DRAG.");
-        }
-        if (g_sub == 9 && g_shotlabel && g_shl_box[2]) {   /* v0.86: drag the screenshot label (preview) */
-            static int ldx, ldy;
-            int over = g_cx >= g_shl_box[0] && g_cx < g_shl_box[0] + g_shl_box[2] && g_cy >= g_shl_box[1] && g_cy < g_shl_box[1] + g_shl_box[3];
-            if (g_mousemode && g_btn && !g_drag && !g_block && !inpanel && over) { g_drag = 0x2000000; ldx = g_cx - g_shl_box[0]; ldy = g_cy - g_shl_box[1]; }
-            if (g_drag == 0x2000000) { g_shl_x = g_cx - ldx; g_shl_y = g_cy - ldy; if (g_shl_x < 0) g_shl_x = 0; if (g_shl_y < 0) g_shl_y = 0; }
-            if (g_mousemode && !g_drag && !inpanel && over) tip = TR("INFOFELD: MIT GEDRUECKTER MAUSTASTE VERSCHIEBEN.", "INFO LABEL: HOLD THE MOUSE BUTTON TO DRAG.");
-        }
-    }
-    lasth = y - 2 * s + pad - y0;
+    /* v1.02: footer of the EmberSight panel: warning or key hint */
+    if (g_nosave) u->footer(u, TR("SPEICHERN NICHT MOEGLICH", "SETTINGS CANNOT BE SAVED"), 0xFFFF6040);   /* v0.97: mod folder not writable */
+    else u->footer(u, TR("X: SCHLIESSEN - KOPF ZIEHEN: VERSCHIEBEN", "X: CLOSE - DRAG HEADER: MOVE"), 0xFF707070);
+    u->y = y;
 
     if (!g_btn && g_drag) {
         if (g_save & 1) save_ini_int("Graphics", "FpsLimit", fps_steps[cfg.step]);
@@ -2903,18 +2940,62 @@ static void ui(int s)
         if (g_save & 0x400000) save_ini_int("Color", "Contrast", 50 + g_cc_c * 10);
         if (g_save & 0x800000) save_ini_int("Color", "Warmth", g_cc_w - 5);
         if (g_save & 0x1000000) save_ini_int("Color", "Vignette", g_cc_v * 10);
-        if (g_drag == 8) { cfg.x = x0; cfg.y = y0; save_ini_int("Overlay", "X", x0); save_ini_int("Overlay", "Y", y0); }
-        if (g_drag == 16) { save_ini_int("Minimap", "X", g_mm_x); save_ini_int("Minimap", "Y", g_mm_y); }
-        if (g_drag == 0x80000) { g_stat_x = g_stat_box[0]; g_stat_y = g_stat_box[1]; save_ini_int("Overlay", "StatisticsX", g_stat_x); save_ini_int("Overlay", "StatisticsY", g_stat_y); }   /* v0.69 */
-        if (g_drag == 0x2000000) { g_shl_x = g_shl_box[0]; g_shl_y = g_shl_box[1]; save_ini_int("Overlay", "ShotLabelX", g_shl_x); save_ini_int("Overlay", "ShotLabelY", g_shl_y); }   /* v0.86 */
+        if (g_save & 0x2000000) save_ini_int("Color", "Blur", g_fx_blur);   /* v1.07 */
+        if (g_save & 0x4000000) save_ini_int("Color", "TiltFocus", g_fx_tpos);
+        if (g_save & 0x8000000) save_ini_int("Color", "TiltWidth", g_fx_tw);
+        if (g_save & 0x10000000) save_ini_int("Color", "TiltStrength", g_fx_ts);
+        if (g_save & 0x20000000) save_ini_int("Color", "Miniature", g_fx_mini);   /* v1.09 */
+        if (g_save & 0xC0000000) { save_ini_int("Color", "Glow", g_cl_glow); save_ini_int("Color", "Fringe", g_cl_ca); save_ini_int("Color", "Grain", g_cl_grain); }   /* v1.15 (ids share these bits) */
         g_save = 0; g_drag = 0;
     }
     g_block = 0;
-    if (g_gmenu) gfx_menu(x0, y0, w, s);
-    if (tip && !g_drag) tip_box(x0, y0, w, h, s, tip);
-    if (g_mousemode) cursor(g_cx, g_cy); else g_drag = 0;
+    if (tip && !g_drag) u->tooltip(u, tip);
 #undef ON_OFF
 #undef ROWTIP
+}
+
+/* v1.02: drag minimap, statistics and screenshot label with the EmberSight cursor (outside of all
+   panels, render = backbuffer coordinates) while the menu is open */
+static int g_hud_drag;
+static void hud_drags(int s)
+{
+    const char *tip = 0; int free_ = g_mousemode && !g_es_over, tx = 0, ty = 0, tw = 0, th = 0;
+    if (!g_mousemode) { g_hud_drag = 0; return; }
+    if (g_mm_seen && g_mm_on) {   /* drag the minimap */
+        static int mdx, mdy;
+        float mx0 = MMX(g_mm_box[0]) * g_sx, my0 = MMY(g_mm_box[1]) * g_sy, mw = (g_mm_box[2] - g_mm_box[0]) * g_mm_sc * g_sx, mh = (g_mm_box[3] - g_mm_box[1]) * g_mm_sc * g_sy;
+        if (g_btn && !g_hud_drag && free_ && g_cx >= mx0 && g_cx < mx0 + mw && g_cy >= my0 && g_cy < my0 + mh)
+            { g_hud_drag = 16; mdx = g_cx - (int)mx0; mdy = g_cy - (int)my0; }
+        if (g_hud_drag == 16) {
+            int bw2 = (int)((g_mm_box[2] - g_mm_box[0]) * g_mm_sc), bh2 = (int)((g_mm_box[3] - g_mm_box[1]) * g_mm_sc);
+            g_mm_x = (int)((g_cx - mdx) / g_sx); g_mm_y = (int)((g_cy - mdy) / g_sy);
+            if (g_mm_x > g_gw - bw2) g_mm_x = g_gw - bw2; if (g_mm_x < 0) g_mm_x = 0;
+            if (g_mm_y > g_gh - bh2) g_mm_y = g_gh - bh2; if (g_mm_y < 0) g_mm_y = 0;
+        }
+    }
+    if (g_stat_on && g_stat_box[2]) {   /* v0.69: drag the statistics */
+        static int sdx, sdy;
+        int over = g_cx >= g_stat_box[0] && g_cx < g_stat_box[0] + g_stat_box[2] && g_cy >= g_stat_box[1] && g_cy < g_stat_box[1] + g_stat_box[3];
+        if (g_btn && !g_hud_drag && free_ && over) { g_hud_drag = 0x80000; sdx = g_cx - g_stat_box[0]; sdy = g_cy - g_stat_box[1]; }
+        if (g_hud_drag == 0x80000) { g_stat_x = g_cx - sdx; g_stat_y = g_cy - sdy; if (g_stat_x < 0) g_stat_x = 0; if (g_stat_y < 0) g_stat_y = 0; }
+        if (!g_hud_drag && free_ && over) { tip = TR("STATISTIK: MIT GEDRUECKTER MAUSTASTE VERSCHIEBEN.", "STATISTICS: HOLD THE MOUSE BUTTON TO DRAG.");
+            tx = g_stat_box[0]; ty = g_stat_box[1]; tw = g_stat_box[2]; th = g_stat_box[3]; }
+    }
+    if (g_sub == 9 && g_shotlabel && g_shl_box[2]) {   /* v0.86: drag the screenshot label (preview) */
+        static int ldx, ldy;
+        int over = g_cx >= g_shl_box[0] && g_cx < g_shl_box[0] + g_shl_box[2] && g_cy >= g_shl_box[1] && g_cy < g_shl_box[1] + g_shl_box[3];
+        if (g_btn && !g_hud_drag && free_ && over) { g_hud_drag = 0x2000000; ldx = g_cx - g_shl_box[0]; ldy = g_cy - g_shl_box[1]; }
+        if (g_hud_drag == 0x2000000) { g_shl_x = g_cx - ldx; g_shl_y = g_cy - ldy; if (g_shl_x < 0) g_shl_x = 0; if (g_shl_y < 0) g_shl_y = 0; }
+        if (!g_hud_drag && free_ && over) { tip = TR("INFOFELD: MIT GEDRUECKTER MAUSTASTE VERSCHIEBEN.", "INFO LABEL: HOLD THE MOUSE BUTTON TO DRAG.");
+            tx = g_shl_box[0]; ty = g_shl_box[1]; tw = g_shl_box[2]; th = g_shl_box[3]; }
+    }
+    if (!g_btn && g_hud_drag) {
+        if (g_hud_drag == 16) { save_ini_int("Minimap", "X", g_mm_x); save_ini_int("Minimap", "Y", g_mm_y); }
+        if (g_hud_drag == 0x80000) { g_stat_x = g_stat_box[0]; g_stat_y = g_stat_box[1]; save_ini_int("Overlay", "StatisticsX", g_stat_x); save_ini_int("Overlay", "StatisticsY", g_stat_y); }   /* v0.69 */
+        if (g_hud_drag == 0x2000000) { g_shl_x = g_shl_box[0]; g_shl_y = g_shl_box[1]; save_ini_int("Overlay", "ShotLabelX", g_shl_x); save_ini_int("Overlay", "ShotLabelY", g_shl_y); }   /* v0.86 */
+        g_hud_drag = 0;
+    }
+    if (tip) tip_box(tx, ty, tw > 40 * 6 * s ? tw : 40 * 6 * s, th, s, tip);
 }
 
 /* v0.68: statistics display. VRAM = usage of this process according to DXGI (IDXGIAdapter3::QueryVideoMemoryInfo, Win10+),
@@ -2994,24 +3075,352 @@ static void stat_draw(int s, int y)   /* default top left; draggable with the mo
     for (i = 0; i < n; i++) text(x + pad, y + pad + i * lh, l[i], i == 0 ? 0xFFFFFFFF : 0xFFE0C080);
 }
 
-/* v0.98: NetWing panel (multiplayer mod). netwing.dll exports
-   int __stdcall NetWing_Overlay(char *buf, int size): '\n'-separated lines, 0 = nothing to show.
-   Drawn top centre with the mod font; no effect when netwing.dll is not loaded. */
-static int (__stdcall *g_nw_fn)(char *, int);
-static int g_nw_tried;
-static void net_draw(int s)
+/* v1.02: the menus and the panel interface moved to EmberSight (embersight.dll, embersight.h).
+   The menu (gfx_panel) and the game graphics settings (gfx_game_panel) are EmberSight panels; EmberSight
+   draws frame, header, tabs, footer, tooltips and the cursor and owns the overlay mouse. DG_Register
+   stays as a forwarder for mods written for 1.01. Without embersight.dll there is no menu. */
+static ES_REGISTER g_es_reg; static ES_GETSTATE g_es_get; static ES_RENDER g_es_render; static int g_es_tried;
+static ES_SHOW g_es_show; static int g_es_single;   /* v1.08: EmberSight single mode: the menu key opens the window (ES_Show) */
+
+static char g_gm_title[40] = "GRAFIK-EINSTELLUNGEN DES SPIELS";
+static int __stdcall gfx_panel(ES_UI *u, void *user);
+static int __stdcall gfx_game_panel(ES_UI *u, void *user);
+static const ES_PANEL g_es_main = { sizeof(ES_PANEL), "dragongfx", "DRAGON GFX", GFX_VNUM, gfx_panel, 0, ESF_HUB, 80, 0, 1000, 200 };   /* v1.03: window of the EmberSight hub; v1.14: 80 wide, all tabs in one row (like the trainer) */
+static const ES_PANEL g_es_game = { sizeof(ES_PANEL), "gfxgame", g_gm_title, 0, gfx_game_panel, 0, ESF_HUB | ESF_CHILD | ESF_CLOSE, 46, 0, 0, 200 };
+static const ES_PANEL g_es_photo;   /* v1.06: photo mode panel, defined below */
+
+__declspec(dllexport) int __stdcall DG_Register(const ES_PANEL *p)
 {
-    char b[1024], *l[16], *p; int n, i, w = 0, pad = 3 * s, lh = 9 * s, x, y = 4 * s, bw, bh;
-    if (!g_nw_tried) { HMODULE m = GetModuleHandleA("netwing.dll"); g_nw_tried = 1;
-        if (m) g_nw_fn = (int (__stdcall *)(char *, int))GetProcAddress(m, "NetWing_Overlay"); }
-    if (!g_nw_fn || g_nw_fn(b, sizeof b) <= 0) return;
-    b[sizeof b - 1] = 0;
-    for (n = 0, p = b; *p && n < 16; ) { l[n++] = p; while (*p && *p != '\n') p++; if (*p) *p++ = 0; }
-    for (i = 0; i < n; i++) { int k = slen(l[i]) * 6 * s; if (k > w) w = k; }
-    bw = w + 2 * pad; bh = n * lh + 2 * pad - 2 * s; x = (g_bbw - bw) / 2;
-    rect((float)x, (float)y, (float)bw, (float)bh, 0x90000000);
-    for (i = 0; i < n; i++) text(x + pad, y + pad + i * lh, l[i], i == 0 ? 0xFFFFFFFF : 0xFFE0C080);
+    HMODULE m = GetModuleHandleA("embersight.dll");
+    ES_REGISTER r = m ? (ES_REGISTER)GetProcAddress(m, "ES_Register") : 0;
+    if (!r) { logw("DG_Register: embersight.dll fehlt - Panel wird nicht angezeigt"); return 0; }
+    return r(p);
 }
+static void es_init(void)
+{
+    HMODULE m;
+    if (g_es_tried) return;
+    g_es_tried = 1;
+    if ((m = GetModuleHandleA("embersight.dll"))) {
+        g_es_reg = (ES_REGISTER)GetProcAddress(m, "ES_Register"); g_es_get = (ES_GETSTATE)GetProcAddress(m, "ES_GetState");
+        g_es_render = (ES_RENDER)GetProcAddress(m, "ES_Render"); g_es_show = (ES_SHOW)GetProcAddress(m, "ES_Show");
+        g_es_pass = (ES_DRAWPASS)GetProcAddress(m, "ES_DrawPass"); g_es_keep = (ES_KEEPHUD)GetProcAddress(m, "ES_KeepHud"); }
+    if (!g_es_reg || !g_es_get || !g_es_render) { g_es_reg = 0; g_es_get = 0; g_es_render = 0;
+        logw("EmberSight (embersight.dll) nicht geladen: kein Menue (Mod Patcher: EmberSight einschalten)"); return; }
+    g_es_reg(&g_es_main); g_es_reg(&g_es_game); g_es_reg(&g_es_photo);
+    logw("EmberSight: Menue angemeldet");
+}
+static void es_lang(int en) { if (en != g_lang) { g_lang = en; g_keyname[0] = g_hudkeyname[0] = g_fckeyname[0] = g_phkeyname[0] = g_shkeyname[0] = 0; } }
+static void es_poll(void)   /* once per frame: overlay mouse and language of EmberSight */
+{
+    ES_STATE st;
+    es_init();
+    if (!g_es_get) { g_mousemode = 0; g_es_hub = 0; return; }
+    memset(&st, 0, sizeof st); st.size = sizeof st; g_es_get(&st);
+    g_mousemode = st.mouse; g_cx = st.mx; g_cy = st.my; g_btn = st.btn; g_esmouse = st.mousedev; g_es_over = st.over;
+    /* v1.13: with the hub open EmberSight reports "over" everywhere (dimmed screen) - then only own panels and the start bar block the HUD drags */
+    g_es_inpan = g_es_inpan_n; g_es_inpan_n = 0;
+    if (st.hub && st.mouse) g_es_over = g_es_inpan || st.my < (int)(18 * g_es_us * g_es_k + 0.5f);
+    g_es_hub = st.hub; if (!st.hub) g_gmenu = 0;   /* v1.06: hub closed -> game graphics settings closed too (they are shown alone, ESP_SOLO) */
+    es_lang(st.en);
+    cfg.visible = g_es_seen; g_es_seen = 0;   /* v1.03: the menu is open while EmberSight draws its window */
+    g_es_single = g_es_show && !st.hubmode;   /* v1.08 (hubmode exists from EmberSight 0.07 on, like ES_Show) */
+}
+/* inside a panel callback: mouse, scale and drag in EmberSight UI coordinates */
+static void es_enter(ES_UI *u, int *sv)
+{
+    sv[0] = g_cx; sv[1] = g_cy; sv[2] = g_btn; sv[3] = g_mousemode; sv[4] = g_s;
+    g_es_us = u->s; if (u->mx != -32768) { g_es_inpan_n = 1; if (u->mx > 20) g_es_k = (float)g_cx / u->mx; }   /* v1.13 */
+    g_esui = u; g_cx = u->mx; g_cy = u->my; g_btn = u->btn; g_mousemode = u->mx != -32768; g_s = u->s; g_drag = u->drag; g_block = 0; g_es_bot = u->top;
+    es_lang(u->en);
+}
+static void es_leave(ES_UI *u, int *sv)
+{
+    u->drag = g_drag; g_esui = 0;
+    g_cx = sv[0]; g_cy = sv[1]; g_btn = sv[2]; g_mousemode = sv[3]; g_s = sv[4];
+}
+/* v1.09: fixed window height - the tallest content seen so far (in rows, kept in [Overlay]) is the height of every page,
+   so the window no longer grows and shrinks when tabs or rows change */
+static void es_fixh(ES_UI *u, int k, const char *key)
+{
+    static int hw[2], ld[2]; int r = 10 * u->s, b = u->y > g_es_bot ? u->y : g_es_bot, rows = (b - u->top + r - 1) / r;   /* v1.12: EmberSight also counts what was drawn below the cursor */
+    if (!ld[k]) { hw[k] = GetPrivateProfileIntA("Overlay", key, 0, g_ini); if (hw[k] < 0 || hw[k] > 200) hw[k] = 0; ld[k] = 1; }
+    if (rows > hw[k]) { hw[k] = rows; save_ini_int("Overlay", key, rows); }
+    else u->y = u->top + hw[k] * r;
+}
+static int __stdcall gfx_panel(ES_UI *u, void *user)
+{
+    int sv[5];
+    g_es_seen = 1;
+    es_enter(u, sv); ui(u->s); if (g_sub != 6) es_fixh(u, 0, "MenuRows2"); es_leave(u, sv);   /* debug page (DBG) keeps its own height */
+    return ESP_SHOW | ESP_MOUSE;
+}
+static int __stdcall gfx_game_panel(ES_UI *u, void *user)
+{
+    int sv[5];
+    if (!cfg.visible || !g_gmenu) return 0;
+    if (u->close) { g_gmenu = 0; return 0; }
+    g_es_seen = 1;   /* v1.06: shown alone (ESP_SOLO), the main window is hidden meanwhile but counts as open */
+    scpy(g_gm_title, TR("GRAFIK-EINSTELLUNGEN DES SPIELS", "GAME GRAPHICS SETTINGS"));
+    es_enter(u, sv);
+    g_click = u->click && !g_drag;
+    gfx_menu(u->s);
+    if (!g_btn && g_drag) g_drag = 0;
+    es_leave(u, sv);
+    return ESP_SHOW | ESP_MOUSE | ESP_SOLO;   /* v1.06: EmberSight hides dimming, start bar and other windows */
+}
+
+/* ---- v1.06/v1.07: photo mode panel (EmberSight widget while photo mode is on, X hides it until the next photo mode):
+ * time of day and day speed, colour correction with soft focus/tilt-shift, game speed, time-lapse.
+ * Time object W = [App+0xA8]: +0x58 time of day (double s, day = 86400), +0x28 DayTimeSpeed (double);
+ * G = [App+0x5C]: time speed of the main loop = [G+0x45D8] step x [G+0x392C] TimeSpeed (as in the trainer roar 0.51-0.58).
+ * Entering photo mode saves time of day and DayTimeSpeed; while it is on DayTimeSpeed = saved x day factor (STOP holds
+ * the time); leaving restores DayTimeSpeed, the time of day (switch RESTORE TIME) and game speed 100 %. ---- */
+#define PDBL(p, o) (*(double *)((BYTE *)(p) + (o)))
+static const short ph_dsp[] = { 0, 5, 10, 20, 50, 100, 250, 500, 1000, 2000, 5000, 10000 };   /* day factor x0.1 (like the trainer), 0 = STOP */
+#define NDSP ((int)(sizeof(ph_dsp) / sizeof(ph_dsp[0])))
+static int g_ph_hide, g_ph_dsp = 10, g_ph_gsp, g_ph_gheld, g_ph_save, g_ph_was, g_ph_reset = 1, g_ph_jump;
+static double g_ph_t0, g_ph_ds0, g_ph_hold, g_ph_base;   /* saved time / DayTimeSpeed, STOP time, measured day seconds per real second at x1 */
+static BYTE *g_ph_w0;
+static char g_ph_title[24] = "FOTOMODUS";
+static BYTE *ph_app(int off, int need)   /* [[0x65AF70]+off], readable for need bytes */
+{
+    BYTE *a, *p;
+    if (!rd_ok((void *)0x65AF70, 4) || !(a = *(BYTE **)0x65AF70) || !rd_ok(a + off, 4) || !(p = *(BYTE **)(a + off)) || !rd_ok(p, need)) return 0;
+    return p;
+}
+/* time-lapse: presets = day speed + real recording time (DAY/NIGHT: one full day at that speed, from the measured day speed) */
+static const struct { const char *de, *en; short dsp, secs; } tl_pre[] = {
+    { "TAG/NACHT X100", "DAY/NIGHT X100", 1000, 0 }, { "TAG/NACHT X200", "DAY/NIGHT X200", 2000, 0 },
+    { "TAG/NACHT X500", "DAY/NIGHT X500", 5000, 0 }, { "TAG/NACHT X1000", "DAY/NIGHT X1000", 10000, 0 },
+    { "30 SEKUNDEN", "30 SECONDS", -1, 30 }, { "2 MINUTEN", "2 MINUTES", -1, 120 }, { "10 MINUTEN", "10 MINUTES", -1, 600 } };
+#define NTLP ((int)(sizeof(tl_pre) / sizeof(tl_pre[0])))
+static const short tl_clip[] = { 5, 10, 15, 20, 30 };   /* clip length in seconds (20 frames/s GIF only, 30 frames/s with MP4) */
+static const short tl_wid[] = { 320, 480, 640, 800, 960 };
+static const short tl_vwid[] = { 640, 960, 1280, 1920, 2560, 0 };   /* v1.09: MP4 width, 0 = like the game window */
+/* v1.09: output: bit 1 = GIF, bit 2 = MP4, bit 4 = H.265 (falls back to H.264 if Windows has no encoder) */
+static const struct { const char *name; BYTE f; } tl_fmt[] = { { "GIF", 1 }, { "MP4 H.264", 2 }, { "MP4 H.265", 6 }, { "GIF + MP4 H.264", 3 }, { "GIF + MP4 H.265", 7 } };
+#define NTLF ((int)(sizeof(tl_fmt) / sizeof(tl_fmt[0])))
+#define TL_FPS (tl_fmt[g_tl_fi].f & 2 ? 30 : 20)
+static int g_tl_on, g_tl_pre, g_tl_ci = 1, g_tl_wi = 2, g_tl_png, g_tl_n, g_tl_total; static DWORD g_tl_t0, g_tl_ms; static char g_tl_name[64];
+static int g_tl_fi = 1, g_tl_vi = 3, g_tl_init, g_tl_mp4, g_tl_fps = 20;   /* v1.09: format, MP4 width, files opened, MP4 open (2 = H.265), frames/s of this recording */
+static void tl_finish(void);   /* GIF/MP4 writer, below shot_save */
+static int tl_dur_ms(int p)   /* real recording time of preset p in ms, 0 = day speed not measured yet */
+{
+    double r;
+    if (tl_pre[p].secs) return tl_pre[p].secs * 1000;
+    if (g_ph_base <= 0) return 0;
+    r = 86400.0 / (g_ph_base * tl_pre[p].dsp / 10.0) * 1000.0;
+    return r > 3600000.0 * 6 ? 3600000 * 6 : (int)r;
+}
+static void tl_start(void)
+{
+    int d = tl_dur_ms(g_tl_pre); WORD t[8]; char b[120];
+    if (!d) { g_fcmsg = TR("TAGESTEMPO WIRD NOCH GEMESSEN - KURZ WARTEN", "DAY SPEED IS STILL BEING MEASURED - WAIT A MOMENT"); g_fcmsgt = 180; return; }
+    if (tl_pre[g_tl_pre].dsp > 0) g_ph_dsp = tl_pre[g_tl_pre].dsp;
+    g_tl_fps = TL_FPS; g_tl_total = tl_clip[g_tl_ci] * g_tl_fps; g_tl_ms = (DWORD)d; g_tl_n = 0; g_tl_init = 0; g_tl_mp4 = 0; g_tl_t0 = GetTickCount();
+    GetLocalTime(t);
+    wsprintfA(g_tl_name, "timelapse_%04d%02d%02d_%02d%02d%02d", t[0], t[1], t[3], t[4], t[5], t[6]);
+    g_tl_on = 1;
+    wsprintfA(b, "Zeitraffer gestartet: %s, %d Bilder in %d s", g_tl_name, g_tl_total, d / 1000); logw(b);
+}
+static void ph_tick(void)   /* every frame */
+{
+    static BYTE *lw; static double lt, accd; static DWORD lms, accms;
+    BYTE *w = ph_app(0xA8, 0x68), *G = ph_app(0x5C, 0x45DC); DWORD now = GetTickCount();
+    int dsok = g_ph_ds0 >= 0 && g_ph_ds0 < 1e6;
+    if (g_photo && !g_ph_was) {   /* photo mode started: save */
+        g_ph_w0 = w; g_ph_was = 1;
+        if (w) { g_ph_t0 = g_ph_hold = PDBL(w, 0x58); g_ph_ds0 = PDBL(w, 0x28); }
+    } else if (!g_photo && g_ph_was) {   /* photo mode ended: restore */
+        if (g_tl_on) tl_finish();
+        if (w && w == g_ph_w0) { if (dsok) PDBL(w, 0x28) = g_ph_ds0; if (g_ph_reset) PDBL(w, 0x58) = g_ph_t0; }
+        g_ph_was = 0; g_ph_dsp = 10; g_ph_gsp = 0; g_ph_hide = 0; g_ph_jump = 1;
+    }
+    if (g_photo && w && w == g_ph_w0 && dsok) {
+        PDBL(w, 0x28) = g_ph_ds0 * g_ph_dsp / 10.0;
+        if (!g_ph_dsp) PDBL(w, 0x58) = g_ph_hold; else g_ph_hold = PDBL(w, 0x58);
+    }
+    if (w) {   /* day speed: game seconds per real second at x1 (1 s windows, jumps and pauses left out) */
+        double t = PDBL(w, 0x58), d = t - lt; DWORD dt = now - lms;
+        if (w == lw && lms && !g_ph_jump && d > 0 && d < 3600.0 && dt < 500) { accd += d; accms += dt; }
+        if (accms >= 1000) { int f = g_ph_was ? g_ph_dsp : 10; if (f > 0) g_ph_base = accd * 1000.0 / accms / (f / 10.0); accd = 0; accms = 0; }
+        lw = w; lt = t; lms = now;
+    }
+    g_ph_jump = 0;
+    if (G) { float ts = *(float *)(G + 0x392C);
+        if (ts > 0.01f && ts < 100.0f) {
+            if (g_photo && g_ph_gsp) { *(float *)(G + 0x45D8) = g_ph_gsp < 0 ? 0.0f : (float)g_ph_gsp / 100.0f / ts; g_ph_gheld = 1; }   /* 0 % = frozen like the game pause */
+            else if (g_ph_gheld) { *(float *)(G + 0x45D8) = 1.0f / ts; g_ph_gheld = 0; }
+        } }
+    if (g_tl_on) {   /* next time-lapse frame due: prepared screenshot frames (overlays hidden), grabbed after Present (tl_frame) */
+        if (!g_photo || g_tl_n >= g_tl_total) tl_finish();
+        else if (!g_shot && now - g_tl_t0 >= (DWORD)((double)g_tl_ms * g_tl_n / g_tl_total)) { g_shot = 2; g_shot_tl = 1; }
+    }
+    if (!g_photo) g_ph_hide = 0;
+}
+static int __stdcall gfx_photo_panel(ES_UI *u, void *user)
+{
+    static const short sp[] = { 0, -1, 10, 25, 50, 75, 100, 150, 200, 300, 500 };
+    enum { NSP = (int)(sizeof(sp) / sizeof(sp[0])) };
+    char l[96]; BYTE *w; int i, k, d, y0;
+    if (!g_photo || g_ph_hide || g_shot > 0) return 0;
+    if (u->close) { g_ph_hide = 1; return 0; }
+    es_lang(u->en);
+    scpy(g_ph_title, TR("FOTOMODUS", "PHOTO MODE"));
+    {   /* v1.10: tabs, so the fixed panel height stays small */
+        static const char *const tn[5] = { "SZENE", "FARBE", "TILT-SHIFT", "EFFEKTE", "ZEITRAFFER" }, *const te[5] = { "SCENE", "COLOR", "TILT-SHIFT", "EFFECTS", "TIME-LAPSE" };
+        static const char *const hn[5] = { "TAGESZEIT UND SPIELTEMPO", "FARBKORREKTUR, WEICHZEICHNER, FARBSTIL", "MINIATUR-EFFEKT: SCHARFER STREIFEN, DARUEBER UND DARUNTER UNSCHARF",
+                                           "LEUCHTEN, FARBSAUM, FILMKORN, BILDFORMAT", "BILDFOLGE ALS GIF ODER MP4 AUFNEHMEN" };
+        static const char *const he[5] = { "TIME OF DAY AND GAME SPEED", "COLOR CORRECTION, SOFT FOCUS, COLOR STYLE", "MINIATURE EFFECT: SHARP BAND, BLURRED ABOVE AND BELOW",
+                                           "GLOW, COLOR FRINGE, FILM GRAIN, FRAME FORMAT", "RECORD A FRAME SEQUENCE AS GIF OR MP4" };
+        g_ph_tab = u->tabs(u, u->en ? te : tn, u->en ? he : hn, 5, g_ph_tab);
+        if (g_ph_tab < 0 || g_ph_tab > 4) g_ph_tab = 0;
+    }
+#define PHHELP(de, en) if (u->tooltip && u->mouse && u->hit(u, u->x, y0, u->w, u->y - y0)) u->tooltip(u, TR(de, en));
+#define PHCC(var, bit, fde, fen, val, n) wsprintfA(l, TR(fde, fen), (val)); y0 = u->y; i = u->slider(u, l, var, n); if (i != var) { var = i; g_ph_save |= bit; }
+  if (g_ph_tab == 0) {
+    u->section(u, TR("TAGESZEIT", "TIME OF DAY"));
+    if ((w = ph_app(0xA8, 0x68))) {
+        double t = PDBL(w, 0x58); int day = (int)(t / 86400.0), sec = (int)(t - (double)day * 86400.0);
+        wsprintfA(l, TR("UHRZEIT %02d:%02d", "TIME %02d:%02d"), sec / 3600, sec / 60 % 60);
+        k = sec / 1800; i = u->slider(u, l, k, 48);
+        if (i != k) { PDBL(w, 0x58) = (double)day * 86400.0 + i * 1800.0; g_ph_hold = PDBL(w, 0x58); g_ph_jump = 1; }
+        for (k = 0, i = 0; i < NDSP; i++) if (ph_dsp[i] == g_ph_dsp) k = i;
+        if (!g_ph_dsp) scpy(l, TR("TAGTEMPO: STOP", "DAY SPEED: STOP"));
+        else if (g_ph_dsp % 10) wsprintfA(l, TR("TAGTEMPO: X%d.%d", "DAY SPEED: X%d.%d"), g_ph_dsp / 10, g_ph_dsp % 10);
+        else wsprintfA(l, TR("TAGTEMPO: X%d", "DAY SPEED: X%d"), g_ph_dsp / 10);
+        i = u->slider(u, l, k, NDSP);
+        if (i != k && !g_tl_on) g_ph_dsp = ph_dsp[i];
+        g_ph_reset = u->toggle(u, TR("UHRZEIT DANACH ZURUECK", "RESTORE TIME AFTERWARDS"), g_ph_reset);
+    } else u->line(u, TR("NUR IM SPIEL", "IN GAME ONLY"), 0xFF909090);
+    u->section(u, TR("SPIELTEMPO", "GAME SPEED"));
+    for (k = 0, i = 0; i < NSP; i++) if (sp[i] == g_ph_gsp) k = i;
+    if (g_ph_gsp < 0) scpy(l, TR("TEMPO: 0 % (STOP)", "SPEED: 0 % (FROZEN)"));
+    else if (g_ph_gsp) wsprintfA(l, TR("TEMPO: %d %%", "SPEED: %d %%"), g_ph_gsp);
+    else scpy(l, TR("TEMPO: WIE IM SPIEL", "SPEED: AS IN GAME"));
+    i = u->slider(u, l, k, NSP);
+    if (i != k) g_ph_gsp = sp[i];
+  } else if (g_ph_tab == 1) {
+    u->section(u, TR("FARBKORREKTUR", "COLOR CORRECTION"));
+    i = u->toggle(u, TR("FARBKORREKTUR", "COLOR CORRECTION"), g_cc_on);
+    if (i != g_cc_on) { g_cc_on = i; save_ini_int("Color", "Enabled", g_cc_on); }
+    PHCC(g_cc_b, 1, "HELLIGKEIT: %d%%", "BRIGHTNESS: %d%%", (g_cc_b - 5) * 10, 11)
+    PHCC(g_cc_c, 2, "KONTRAST: %d%%", "CONTRAST: %d%%", 50 + g_cc_c * 10, 11)
+    PHCC(g_cc_w, 4, "FARBWAERME: %d", "WARMTH: %d", g_cc_w - 5, 11)
+    PHCC(g_cc_v, 8, "VIGNETTE: %d%%", "VIGNETTE: %d%%", g_cc_v * 10, 11)
+    PHCC(g_fx_blur, 16, "WEICHZEICHNER: %d", "SOFT FOCUS: %d", g_fx_blur, 11)
+    PHHELP("ZEICHNET DAS GANZE BILD WEICH. WIRKT NUR MIT FARBKORREKTUR AN.", "SOFTENS THE WHOLE IMAGE. NEEDS COLOR CORRECTION ON.")
+    u->section(u, TR("FARBSTIL", "COLOR STYLE"));
+    PHCC(g_ph_style, 512, "STIL: %s", "STYLE: %s", TR(ph_sty[g_ph_style].de_, ph_sty[g_ph_style].en), NPHSTY)
+    PHHELP("FERTIGER FARBLOOK FUER DAS FOTO: SCHWARZWEISS, SEPIA, KRAEFTIG, VERBLASST, KUEHL ODER GOLDEN. WIRKT AUCH OHNE FARBKORREKTUR.",
+           "READY-MADE COLOR LOOK: BLACK + WHITE, SEPIA, VIVID, FADED, COOL OR GOLDEN. WORKS WITHOUT COLOR CORRECTION TOO.")
+  } else if (g_ph_tab == 2) {
+    static const struct { BYTE p, w, s, m; const char *de, *en; } tsp[] = { { 0, 0, 0, 0, "EIGENE", "CUSTOM" },
+        { 6, 2, 7, 6, "MODELLBAU", "MODEL KIT" }, { 5, 3, 6, 5, "STADT VON OBEN", "CITY FROM ABOVE" }, { 8, 2, 6, 4, "VORDERGRUND", "FOREGROUND" },
+        { 3, 2, 5, 4, "HORIZONT", "HORIZON" }, { 5, 5, 3, 2, "SANFT", "SOFT" }, { 6, 1, 10, 9, "EXTREM", "EXTREME" } };
+    enum { NTSP = (int)(sizeof(tsp) / sizeof(tsp[0])) };
+    u->section(u, TR("TILT-SHIFT (MINIATUR)", "TILT-SHIFT (MINIATURE)"));
+    y0 = u->y; i = u->toggle(u, "TILT-SHIFT", g_fx_tilt);
+    if (i != g_fx_tilt) { g_fx_tilt = i; save_ini_int("Color", "TiltShift", g_fx_tilt); if (i && !g_cc_on) { g_cc_on = 1; save_ini_int("Color", "Enabled", 1); } }
+    PHHELP("LAESST DIE SZENE WIE EINE MODELLLANDSCHAFT WIRKEN: NUR EIN STREIFEN BLEIBT SCHARF.", "MAKES THE SCENE LOOK LIKE A MODEL: ONLY ONE BAND STAYS SHARP.")
+    for (k = 0, i = 1; i < NTSP; i++) if (tsp[i].p == g_fx_tpos && tsp[i].w == g_fx_tw && tsp[i].s == g_fx_ts && tsp[i].m == g_fx_mini) k = i;
+    wsprintfA(l, TR("VORLAGE: %s", "PRESET: %s"), TR(tsp[k].de, tsp[k].en));
+    y0 = u->y; i = u->slider(u, l, k, NTSP);
+    if (i != k && i) {
+        g_fx_tpos = tsp[i].p; g_fx_tw = tsp[i].w; g_fx_ts = tsp[i].s; g_fx_mini = tsp[i].m; g_ph_save |= 32 | 64 | 128 | 256;
+        if (!g_fx_tilt) { g_fx_tilt = 1; save_ini_int("Color", "TiltShift", 1); }
+        if (!g_cc_on) { g_cc_on = 1; save_ini_int("Color", "Enabled", 1); }
+    }
+    PHHELP("FERTIGE EINSTELLUNGEN (SCHALTET TILT-SHIFT EIN). MODELLBAU = KLASSISCH, VORDERGRUND = MOTIV UNTEN, HORIZONT = MOTIV OBEN. DANACH MIT DEN REGLERN FEIN EINSTELLEN.",
+           "READY-MADE SETTINGS (TURNS TILT-SHIFT ON). MODEL KIT = CLASSIC, FOREGROUND = SUBJECT LOW, HORIZON = SUBJECT HIGH. FINE-TUNE WITH THE SLIDERS AFTERWARDS.")
+    if (g_fx_tilt) {
+        PHCC(g_fx_tpos, 32, "FOKUS: %d%%", "FOCUS: %d%%", g_fx_tpos * 10, 11)
+        PHHELP("HOEHE DES SCHARFEN STREIFENS (0% = OBEN, 100% = UNTEN). AUF DAS MOTIV LEGEN. DER STREIFEN WIRD 2 SEKUNDEN ORANGE ANGEZEIGT.",
+               "HEIGHT OF THE SHARP BAND (0% = TOP, 100% = BOTTOM). PUT IT ON THE SUBJECT. THE BAND IS SHOWN IN ORANGE FOR 2 SECONDS.")
+        PHCC(g_fx_tw, 64, "BREITE: %d", "WIDTH: %d", g_fx_tw, 11)
+        PHHELP("WIE BREIT DER SCHARFE STREIFEN IST. SCHMAL = STAERKERER MINIATUR-EFFEKT.", "WIDTH OF THE SHARP BAND. NARROW = STRONGER MINIATURE EFFECT.")
+        PHCC(g_fx_ts, 128, "STAERKE: %d", "STRENGTH: %d", g_fx_ts, 11)
+        PHHELP("WIE STARK OBEN UND UNTEN VERWISCHT WIRD.", "HOW STRONG THE BLUR ABOVE AND BELOW IS.")
+        PHCC(g_fx_mini, 256, "MINIATUR-LOOK: %d", "MINIATURE LOOK: %d", g_fx_mini, 11)
+        PHHELP("KRAEFTIGERE FARBEN, MEHR KONTRAST UND DUNKLE RAENDER WIE BEI EINEM MODELLFOTO.", "STRONGER COLORS, MORE CONTRAST AND DARK EDGES LIKE A MODEL PHOTO.")
+        if (!g_cc_on) u->line(u, TR("FARBKORREKTUR IST AUS - KEIN EFFEKT", "COLOR CORRECTION IS OFF - NO EFFECT"), 0xFFFF8060);
+    }
+    u->gap(u);
+    y0 = u->y; u->line(u, TR("? TIPPS FUER GUTE AUFNAHMEN", "? TIPS FOR GOOD SHOTS"), 0xFFE0A040);
+    PHHELP("1. KAMERA HOCH UND SCHRAEG VON OBEN (30-60 GRAD), WENIG HIMMEL IM BILD. 2. FOKUS AUF DAS MOTIV LEGEN. 3. HELLES TAGESLICHT WIRKT AM BESTEN. "
+           "4. VIDEO: ZEITRAFFER ODER SPIELTEMPO 200-500% - SCHNELLE KLEINE BEWEGUNGEN WIRKEN WIE SPIELZEUG. 5. NICHT MIT MSAA (KANTENGLAETTUNG).",
+           "1. CAMERA HIGH, LOOKING DOWN AT 30-60 DEGREES, LITTLE SKY. 2. PUT THE FOCUS ON THE SUBJECT. 3. BRIGHT DAYLIGHT WORKS BEST. "
+           "4. VIDEO: TIME-LAPSE OR GAME SPEED 200-500% - FAST SMALL MOVES LOOK LIKE TOYS. 5. NOT WITH MSAA (ANTI-ALIASING).")
+  } else if (g_ph_tab == 3) {
+    u->section(u, TR("EFFEKTE", "EFFECTS"));
+    PHCC(g_ph_glow, 1024, "LEUCHTEN: %d", "GLOW: %d", g_ph_glow, 11)
+    PHHELP("HELLE STELLEN (SONNE, FEUER, LICHTER) STRAHLEN WEICH AUS.", "BRIGHT AREAS (SUN, FIRE, LIGHTS) GLOW SOFTLY.")
+    PHCC(g_ph_ca, 2048, "FARBSAUM: %d", "COLOR FRINGE: %d", g_ph_ca, 11)
+    PHHELP("ROTE UND BLAUE SAEUME ZUM RAND HIN WIE BEI EINEM ALTEN OBJEKTIV.", "RED AND BLUE FRINGES TOWARDS THE EDGES LIKE AN OLD LENS.")
+    PHCC(g_ph_grain, 4096, "FILMKORN: %d", "FILM GRAIN: %d", g_ph_grain, 11)
+    PHHELP("BEWEGTES KORN WIE BEI ANALOGEM FILM.", "MOVING GRAIN LIKE ANALOG FILM.")
+    PHCC(g_ph_bars, 8192, "BILDFORMAT: %s", "FRAME FORMAT: %s", g_ph_bars ? ph_fmt[g_ph_bars].name : TR("VOLLBILD", "FULL SCREEN"), NPHFMT)
+    PHHELP("SCHWARZE BALKEN FUER EIN ANDERES SEITENVERHAELTNIS: KINO 2.39:1, QUADRAT 1:1, HOCHKANT 4:5 ODER 9:16. AUCH IN SCREENSHOTS UND ZEITRAFFER.",
+           "BLACK BARS FOR ANOTHER ASPECT RATIO: CINEMA 2.39:1, SQUARE 1:1, PORTRAIT 4:5 OR 9:16. ALSO IN SCREENSHOTS AND TIME-LAPSES.")
+    if (g_fx_fail && (g_ph_glow || g_ph_ca || g_ph_style)) u->line(u, TR("LEUCHTEN/FARBSAUM/FARBSTIL: NICHT MIT MSAA", "GLOW/FRINGE/STYLE: NOT WITH MSAA"), 0xFFFF8060);
+  }
+#undef PHCC
+#undef PHHELP
+    if (g_fx_fail && g_ph_tab == 1) u->line(u, TR("WEICHZEICHNER/STIL: NICHT MIT MSAA", "SOFT FOCUS/STYLE: NOT WITH MSAA"), 0xFFFF8060);
+    if (g_ph_save && !u->btn) {   /* store after the slider is released */
+        if (g_ph_save & 1) save_ini_int("Color", "Brightness", (g_cc_b - 5) * 10);
+        if (g_ph_save & 2) save_ini_int("Color", "Contrast", 50 + g_cc_c * 10);
+        if (g_ph_save & 4) save_ini_int("Color", "Warmth", g_cc_w - 5);
+        if (g_ph_save & 8) save_ini_int("Color", "Vignette", g_cc_v * 10);
+        if (g_ph_save & 16) save_ini_int("Color", "Blur", g_fx_blur);
+        if (g_ph_save & 32) save_ini_int("Color", "TiltFocus", g_fx_tpos);
+        if (g_ph_save & 64) save_ini_int("Color", "TiltWidth", g_fx_tw);
+        if (g_ph_save & 128) save_ini_int("Color", "TiltStrength", g_fx_ts);
+        if (g_ph_save & 256) save_ini_int("Color", "Miniature", g_fx_mini);
+        if (g_ph_save & 512) save_ini_int("Photo", "Style", g_ph_style);   /* v1.10 */
+        if (g_ph_save & 1024) save_ini_int("Photo", "Glow", g_ph_glow);
+        if (g_ph_save & 2048) save_ini_int("Photo", "Fringe", g_ph_ca);
+        if (g_ph_save & 4096) save_ini_int("Photo", "Grain", g_ph_grain);
+        if (g_ph_save & 8192) save_ini_int("Photo", "Format", g_ph_bars);
+        g_ph_save = 0;
+    }
+  if (g_ph_tab == 4) {
+    u->section(u, TR("ZEITRAFFER", "TIME-LAPSE"));
+    if (!g_tl_on) {
+        d = tl_dur_ms(g_tl_pre);
+        if (d) wsprintfA(l, TR("%s (%d:%02d MIN)", "%s (%d:%02d MIN)"), TR(tl_pre[g_tl_pre].de, tl_pre[g_tl_pre].en), d / 60000, d / 1000 % 60);
+        else wsprintfA(l, TR("%s (WIRD GEMESSEN)", "%s (MEASURING)"), TR(tl_pre[g_tl_pre].de, tl_pre[g_tl_pre].en));
+        g_tl_pre = u->slider(u, l, g_tl_pre, NTLP);
+        wsprintfA(l, TR("FORMAT: %s", "FORMAT: %s"), tl_fmt[g_tl_fi].name);   /* v1.09 */
+        g_tl_fi = u->slider(u, l, g_tl_fi, NTLF);
+        wsprintfA(l, TR("LAENGE: %d S (%d BILDER)", "LENGTH: %d S (%d FRAMES)"), tl_clip[g_tl_ci], tl_clip[g_tl_ci] * TL_FPS);
+        g_tl_ci = u->slider(u, l, g_tl_ci, (int)(sizeof(tl_clip) / sizeof(tl_clip[0])));
+        if (tl_fmt[g_tl_fi].f & 2) {
+            if (tl_vwid[g_tl_vi]) wsprintfA(l, TR("MP4-BREITE: %d PIXEL", "MP4 WIDTH: %d PIXELS"), tl_vwid[g_tl_vi]);
+            else scpy(l, TR("MP4-BREITE: WIE SPIELFENSTER", "MP4 WIDTH: LIKE GAME WINDOW"));
+            g_tl_vi = u->slider(u, l, g_tl_vi, (int)(sizeof(tl_vwid) / sizeof(tl_vwid[0])));
+        }
+        if (tl_fmt[g_tl_fi].f & 1) {
+            wsprintfA(l, TR("GIF-BREITE: %d PIXEL", "GIF WIDTH: %d PIXELS"), tl_wid[g_tl_wi]);
+            g_tl_wi = u->slider(u, l, g_tl_wi, (int)(sizeof(tl_wid) / sizeof(tl_wid[0])));
+        }
+        g_tl_png = u->toggle(u, TR("AUCH PNG-EINZELBILDER (GROSS)", "ALSO PNG FRAMES (LARGE)"), g_tl_png);
+        if (u->button(u, TR("ZEITRAFFER STARTEN", "START TIME-LAPSE"))) tl_start();
+    } else {
+        DWORD el = GetTickCount() - g_tl_t0; int rest = el < g_tl_ms ? (int)(g_tl_ms - el) / 1000 : 0;
+        wsprintfA(l, TR("AUFNAHME %d/%d - NOCH %d:%02d", "RECORDING %d/%d - %d:%02d LEFT"), g_tl_n, g_tl_total, rest / 60, rest % 60);
+        u->line(u, l, 0xFFFF7040);
+        if (g_tl_init) { wsprintfA(l, "%s%s%s", tl_fmt[g_tl_fi].f & 1 ? "GIF" : "", (tl_fmt[g_tl_fi].f & 1) && g_tl_mp4 ? " + " : "",
+                                   g_tl_mp4 == 2 ? "MP4 H.265" : g_tl_mp4 ? "MP4 H.264" : ""); u->line(u, l, 0xFF909090); }   /* v1.09: what is really written */
+        if (u->button(u, TR("ZEITRAFFER BEENDEN + SPEICHERN", "STOP + SAVE TIME-LAPSE"))) tl_finish();
+    }
+  }
+    es_fixh(u, 1, "PhotoRows2");   /* v1.09; v1.10 new key (tabs, smaller) */
+    u->footer(u, TR("NUR IM FOTOMODUS AKTIV. X BLENDET AUS.", "ACTIVE IN PHOTO MODE ONLY. X HIDES."), 0);
+    return ESP_SHOW | ESP_MOUSE;
+}
+static const ES_PANEL g_es_photo = { sizeof(ES_PANEL), "gfxphoto", g_ph_title, GFX_VNUM, gfx_photo_panel, 0, ESF_CLOSE, 34, 0, 0, 500 };
 
 static char g_keyname[24];
 /* v0.72: fixed English names for non-character keys (GetKeyNameText uses the Windows language,
@@ -3173,9 +3582,9 @@ static void fc_tick(void)
     c = fc_cam();
     if (!c || c != g_fccam || !player_pos(pp)) { fc_set(0); return; }
     GetWindowThreadProcessId(GetForegroundWindow(), &pid); fg = pid == GetCurrentProcessId();
-    if (g_photo && g_mouse && (vi = vt_idx(g_mouse)) >= 0) {   /* v0.79: photo mode -> camera frozen, discard mouse movement */
+    if ((g_photo || g_es_hub || g_mousemode) && g_mouse && (vi = vt_idx(g_mouse)) >= 0) {   /* v0.79: photo mode -> camera frozen, discard mouse movement; v1.06: also while EmberSight has the mouse (hub, trainer) */
         DIMOUSE ms; ((PFN_v)VT(g_mouse)[7])(g_mouse); g_divt[vi].st(g_mouse, sizeof(ms), &ms); }
-    if (fg && !cfg.visible && !g_keycap && !g_photo) {
+    if (fg && !cfg.visible && !g_keycap && !g_photo && !g_es_hub && !g_mousemode) {
         if (g_mouse && (vi = vt_idx(g_mouse)) >= 0) { DIMOUSE ms; float k = 0.0025f;
             ((PFN_v)VT(g_mouse)[7])(g_mouse);
             if (g_divt[vi].st(g_mouse, sizeof(ms), &ms) >= 0) {
@@ -3227,9 +3636,11 @@ static void cc_gquad(float x0, float y0, float x1, float y1, DWORD c00, DWORD c1
     v[3].x = x1; v[3].y = y0; v[3].col = c10; v[4].x = x1; v[4].y = y1; v[4].col = c11; v[5].x = x0; v[5].y = y1; v[5].col = c01;
     for (i = 0; i < 6; i++) { v[i].z = 0; v[i].rhw = 1; }
 }
+#define FX_MINI() (g_fx_tilt && g_fx_ts && g_fx_mini && g_cc_on && !g_fx_fail)   /* v1.09 */
 static void cc_draw(void)
 {
     int b = (g_cc_b - 5) * 10, c = 50 + g_cc_c * 10, w = g_cc_w - 5, vg = g_cc_v * 10;
+    if (FX_MINI()) { c += g_fx_mini * 3; if (vg < g_fx_mini * 5) vg = g_fx_mini * 5; }   /* v1.09: miniature look */
     PFN_uu srs = (PFN_uu)VT(g_dev)[D_SetRenderState];
     if (c < 100) { cc_quad(1, 3, 1, cc_grey(c * 255 / 100)); cc_quad(2, 2, 1, cc_grey((100 - c) * 255 / 200)); }   /* dest*c + (1-c)/2 */
     else if (c > 100) { cc_quad(9, 3, 1, cc_grey(c * 255 / 200)); cc_quad(2, 2, 3, cc_grey((c - 100) * 255 / 200)); }   /* dest*c - (c-1)/2 */
@@ -3246,6 +3657,266 @@ static void cc_draw(void)
             cc_gquad(xs[i], ys[j], xs[i + 1], ys[j + 1], al[i][j], al[i + 1][j], al[i][j + 1], al[i + 1][j + 1]);
         flush();
     }
+}
+/* ---- v1.07: soft focus and tilt-shift. Before the overlay scene the current render target is copied into a
+   render-target texture (CopyRects, not possible with MSAA), then drawn over the image several times with small offsets
+   and falling alpha (running average of the samples = blur). Tilt-shift: alpha per row is 0 in the sharp band and rises
+   towards top and bottom. The texture is released on Reset. ---- */
+typedef struct { float x, y, z, rhw; DWORD col; float u, v; } TVTX;
+static void *g_fx_tex; static DWORD g_fx_w, g_fx_h, g_fx_fmt; static int g_fx_ok, g_fx_fail;
+#define PH_FX() (EF(style) || EF(glow) || EF(ca))   /* v1.10: photo effects that need the copied image */
+#define FX_WANT() (g_menu_a < 0.5f && !g_fx_fail && ((g_cc_on && (g_fx_blur || g_fx_tilt)) || PH_FX()))
+static void *g_gr_tex; static int g_gr_amp = -1;   /* v1.10: film grain noise texture */
+static void fx_release(void) { if (g_fx_tex) ((PFN_v)VT(g_fx_tex)[2])(g_fx_tex); g_fx_tex = 0; g_fx_ok = 0; if (g_gr_tex) ((PFN_v)VT(g_gr_tex)[2])(g_gr_tex); g_gr_tex = 0; g_gr_amp = -1; }
+static void fx_copy(void *dev)   /* outside BeginScene/EndScene */
+{
+    void *rt = 0, *s = 0; DWORD d[8]; HRESULT hr;
+    g_fx_ok = 0;
+    if (((PFN_vp)VT(dev)[32])(dev, &rt) < 0 || !rt) return;                         /* GetRenderTarget */
+    memset(d, 0, sizeof d); ((PFN_vp)VT(rt)[8])(rt, d);                              /* GetDesc */
+    if (d[5]) { logw("Weichzeichner/Tilt-Shift: Kantenglaettung (MSAA) aktiv - Effekt aus"); g_fx_fail = 1; ((PFN_v)VT(rt)[2])(rt); return; }
+    if (!g_fx_tex || g_fx_w != d[6] || g_fx_h != d[7] || g_fx_fmt != d[0]) {
+        fx_release();
+        hr = ((HRESULT (WINAPI *)(void *, UINT, UINT, UINT, DWORD, DWORD, DWORD, void **))VT(dev)[20])(dev, d[6], d[7], 1, 1 /*RENDERTARGET*/, d[0], 0 /*DEFAULT*/, &g_fx_tex);
+        if (hr < 0 || !g_fx_tex) { char b[80]; wsprintfA(b, "Weichzeichner: CreateTexture hr=0x%08X - Effekt aus", hr); logw(b); g_fx_tex = 0; g_fx_fail = 1; ((PFN_v)VT(rt)[2])(rt); return; }
+        g_fx_w = d[6]; g_fx_h = d[7]; g_fx_fmt = d[0];
+    }
+    if (((PFN_upp)VT(g_fx_tex)[15])(g_fx_tex, 0, &s) >= 0 && s) {                     /* GetSurfaceLevel */
+        hr = ((HRESULT (WINAPI *)(void *, void *, const void *, UINT, void *, const void *))VT(dev)[28])(dev, rt, 0, 0, s, 0);   /* CopyRects */
+        if (hr >= 0) g_fx_ok = 1;
+        else { char b[80]; wsprintfA(b, "Weichzeichner: CopyRects hr=0x%08X - Effekt aus", hr); logw(b); g_fx_fail = 1; }
+        ((PFN_v)VT(s)[2])(s);
+    }
+    ((PFN_v)VT(rt)[2])(rt);
+}
+static void fx_passes(const float *ys, const float *m, int nrow, float r)   /* 16 samples on two rings of radius r and r/2; up to 8 rows */
+{
+    static const float ca[8] = { 1, 0.7071f, 0, -0.7071f, -1, -0.7071f, 0, 0.7071f }, sa[8] = { 0, 0.7071f, 1, 0.7071f, 0, -0.7071f, -1, -0.7071f };
+    TVTX v[6 * 7]; float W = (float)g_fx_w, H = (float)g_fx_h; int i, j, k, n;
+    PFN_DPUP dp = o_DPUP ? o_DPUP : (PFN_DPUP)VT(g_dev)[D_DrawPrimitiveUP];
+    for (i = 0; i < 16; i++) {
+        float rr = i < 8 ? r : r * 0.5f, ox = ca[i & 7] * rr, oy = sa[i & 7] * rr, a = 255.0f / (i + 2);   /* sample i+1 of the average (the image is sample 0) */
+        if (i >= 8) { ox = ca[(i + 1) & 7] * rr; oy = sa[(i + 1) & 7] * rr; }   /* inner ring turned by 45 degrees */
+        for (j = 0, n = 0; j < nrow - 1 && j < 7; j++) {
+            float y0 = ys[j], y1 = ys[j + 1]; DWORD c0 = (DWORD)(a * m[j]) << 24 | 0xFFFFFF, c1 = (DWORD)(a * m[j + 1]) << 24 | 0xFFFFFF;
+            float px[6] = { 0, W, 0, W, W, 0 }, py[6] = { y0, y0, y1, y0, y1, y1 }; DWORD pc[6] = { c0, c0, c1, c0, c1, c1 };
+            if (y1 <= y0 || (!m[j] && !m[j + 1])) continue;
+            for (k = 0; k < 6; k++, n++) { v[n].x = px[k] - 0.5f; v[n].y = py[k] - 0.5f; v[n].z = 0; v[n].rhw = 1; v[n].col = pc[k];
+                v[n].u = (px[k] + ox) / W; v[n].v = (py[k] + oy) / H; }
+        }
+        if (n) dp(g_dev, 4 /*TRIANGLELIST*/, n / 3, v, sizeof(TVTX));
+    }
+}
+static void fx_quad(DWORD col)   /* the copied image once over the whole screen */
+{
+    TVTX v[6]; float W = (float)g_fx_w, H = (float)g_fx_h, px[6] = { 0, 1, 0, 1, 1, 0 }, py[6] = { 0, 0, 1, 0, 1, 1 }; int k;
+    PFN_DPUP dp = o_DPUP ? o_DPUP : (PFN_DPUP)VT(g_dev)[D_DrawPrimitiveUP];
+    for (k = 0; k < 6; k++) { v[k].x = px[k] * W - 0.5f; v[k].y = py[k] * H - 0.5f; v[k].z = 0; v[k].rhw = 1; v[k].col = col; v[k].u = px[k]; v[k].v = py[k]; }
+    dp(g_dev, 4, 2, v, sizeof(TVTX));
+}
+/* v1.09: copy the current image into g_fx_tex again inside the overlay scene (EndScene, CopyRects, BeginScene; states stay set),
+   so the next blur step works on the already blurred image (blur steps with growing radius = wide, smooth blur) */
+static int fx_recopy(void *dev)
+{
+    void *rt = 0, *s = 0; int ok = 0;
+    flush();
+    ((PFN_upv)VT(dev)[D_SetTexture])(dev, 0, 0);
+    ((PFN_v)VT(dev)[D_EndScene])(dev);
+    if (((PFN_vp)VT(dev)[32])(dev, &rt) >= 0 && rt) {
+        if (((PFN_upp)VT(g_fx_tex)[15])(g_fx_tex, 0, &s) >= 0 && s) {
+            ok = ((HRESULT (WINAPI *)(void *, void *, const void *, UINT, void *, const void *))VT(dev)[28])(dev, rt, 0, 0, s, 0) >= 0;
+            ((PFN_v)VT(s)[2])(s);
+        }
+        ((PFN_v)VT(rt)[2])(rt);
+    }
+    ((PFN_v)VT(dev)[D_BeginScene])(dev);
+    ((PFN_upv)VT(dev)[D_SetTexture])(dev, 0, g_fx_tex);
+    return ok;
+}
+/* v1.09: miniature look, more saturation: dest = C - k*L, then + k*C  (C = image in g_fx_tex, L = luminance, k = kk/255).
+   L in the fixed pipeline: stage 0 C' = 0.5 + 0.5*C (MULTIPLYADD with TFACTOR grey), stage 1 DOTPRODUCT3(C', weights in the
+   vertex colour) = 0.30R + 0.59G + 0.11B, stage 2 times k (TFACTOR alpha); subtracted with BLENDOP REVSUBTRACT. */
+static void fx_sat(void *dev, int kk, int de)   /* v1.10: de = 1 desaturates instead: dest = C - k*C, then + k*L */
+{
+    static const BYTE st[17] = { 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 2, 2, 2, 2, 2, 3 }, id[17] = { 1, 2, 3, 4, 5, 26, 1, 2, 3, 4, 5, 1, 2, 3, 4, 5, 1 };
+    PFN_uu srs = (PFN_uu)VT(dev)[D_SetRenderState]; PFN_uuu sts = (PFN_uuu)VT(dev)[D_SetTSS]; DWORD old[17], tf = 0; int i;
+    for (i = 0; i < 17; i++) ((PFN_uup)VT(dev)[D_GetTSS])(dev, st[i], id[i], &old[i]);
+    ((PFN_up)VT(dev)[D_GetRenderState])(dev, 60 /*TEXTUREFACTOR*/, &tf);
+    srs(dev, 60, (DWORD)kk << 24 | 0x808080);
+    sts(dev, 0, 1, 25 /*MULTIPLYADD*/); sts(dev, 0, 26, 3 /*TFACTOR*/); sts(dev, 0, 2, 2 /*TEXTURE*/); sts(dev, 0, 3, 3); sts(dev, 0, 4, 2); sts(dev, 0, 5, 3);
+    sts(dev, 1, 1, 24 /*DOTPRODUCT3*/); sts(dev, 1, 2, 1 /*CURRENT*/); sts(dev, 1, 3, 0 /*DIFFUSE*/); sts(dev, 1, 4, 2); sts(dev, 1, 5, 1);
+    sts(dev, 2, 1, 4 /*MODULATE*/); sts(dev, 2, 2, 1); sts(dev, 2, 3, 3 | 0x20 /*TFACTOR alpha*/); sts(dev, 2, 4, 2); sts(dev, 2, 5, 1);
+    sts(dev, 3, 1, 1 /*DISABLE*/);
+    srs(dev, 19, 2); srs(dev, 20, 2);
+    if (de) {   /* k*C first (subtracted, no clamping), then + k*L */
+        DWORD t0[3], t1; ((PFN_uup)VT(dev)[D_GetTSS])(dev, 0, 1, &t0[0]); ((PFN_uup)VT(dev)[D_GetTSS])(dev, 0, 3, &t0[2]); ((PFN_uup)VT(dev)[D_GetTSS])(dev, 1, 1, &t1);
+        sts(dev, 0, 1, 4); sts(dev, 0, 3, 3 | 0x20); sts(dev, 1, 1, 1); srs(dev, 171, 3);
+        fx_quad(0xFFFFFFFF);
+        sts(dev, 0, 1, t0[0]); sts(dev, 0, 3, t0[2]); sts(dev, 1, 1, t1); srs(dev, 171, 1);
+        fx_quad(0xFFA6CB8F);
+    } else {
+        srs(dev, 171, 3 /*REVSUBTRACT*/);
+        fx_quad(0xFFA6CB8F);   /* 0.5 + weights/2 */
+        sts(dev, 0, 1, 4 /*MODULATE*/); sts(dev, 0, 2, 2); sts(dev, 0, 3, 3 | 0x20); sts(dev, 1, 1, 1 /*DISABLE*/);
+        srs(dev, 171, 1 /*ADD*/);
+        fx_quad(0xFFFFFFFF);
+    }
+    for (i = 0; i < 17; i++) sts(dev, st[i], id[i], old[i]);
+    srs(dev, 60, tf); srs(dev, 19, 5); srs(dev, 20, 6); srs(dev, 171, 1);
+}
+/* ---- v1.10: photo mode effects (only while photo mode is on). Colour styles: fx_sat (de)saturation on the copied image, then a
+   colour tint (dest * 2 * tint) and for FADED lifted blacks. Glow: the bright part of the image (C - threshold) added 16 times with
+   offsets on two rings. Colour fringe: red and blue channel of the copy drawn slightly larger / smaller around the centre.
+   Film grain: noise texture (managed) multiplied in (2 * dest * noise), new offset every frame. Frame format: black bars. ---- */
+static void fx_oquad(DWORD col, float s)   /* the copied image over the whole screen, scaled by 1/s around the centre */
+{
+    TVTX v[6]; float W = (float)g_fx_w, H = (float)g_fx_h, px[6] = { 0, 1, 0, 1, 1, 0 }, py[6] = { 0, 0, 1, 0, 1, 1 }; int k;
+    PFN_DPUP dp = o_DPUP ? o_DPUP : (PFN_DPUP)VT(g_dev)[D_DrawPrimitiveUP];
+    for (k = 0; k < 6; k++) { v[k].x = px[k] * W - 0.5f; v[k].y = py[k] * H - 0.5f; v[k].z = 0; v[k].rhw = 1; v[k].col = col;
+        v[k].u = 0.5f + (px[k] - 0.5f) * s; v[k].v = 0.5f + (py[k] - 0.5f) * s; }
+    dp(g_dev, 4, 2, v, sizeof(TVTX));
+}
+static void fx_glow(void *dev, int g, float r)
+{
+    static const float ca[8] = { 1, 0.7071f, 0, -0.7071f, -1, -0.7071f, 0, 0.7071f }, sa[8] = { 0, 0.7071f, 1, 0.7071f, 0, -0.7071f, -1, -0.7071f };
+    PFN_uu srs = (PFN_uu)VT(dev)[D_SetRenderState]; PFN_uuu sts = (PFN_uuu)VT(dev)[D_SetTSS]; PFN_DPUP dp = o_DPUP ? o_DPUP : (PFN_DPUP)VT(dev)[D_DrawPrimitiveUP];
+    DWORD o[9], tf = 0, w = (DWORD)(g * 255 / 80); static const BYTE st[9] = { 0, 0, 0, 1, 1, 1, 1, 1, 2 }, id[9] = { 1, 2, 3, 1, 2, 3, 4, 5, 1 };
+    float W = (float)g_fx_w, H = (float)g_fx_h; int i, k;
+    for (i = 0; i < 9; i++) ((PFN_uup)VT(dev)[D_GetTSS])(dev, st[i], id[i], &o[i]);
+    ((PFN_up)VT(dev)[D_GetRenderState])(dev, 60, &tf);
+    srs(dev, 60, 0xFF8C8C8C);   /* threshold 0.55 */
+    sts(dev, 0, 1, 10 /*SUBTRACT*/); sts(dev, 0, 2, 2 /*TEXTURE*/); sts(dev, 0, 3, 3 /*TFACTOR*/);
+    sts(dev, 1, 1, 4 /*MODULATE*/); sts(dev, 1, 2, 1 /*CURRENT*/); sts(dev, 1, 3, 0 /*DIFFUSE*/); sts(dev, 1, 4, 2); sts(dev, 1, 5, 1); sts(dev, 2, 1, 1);
+    srs(dev, 19, 2); srs(dev, 20, 2); srs(dev, 171, 1);
+    for (i = 0; i < 16; i++) {
+        float rr = i < 8 ? r : r * 2.2f, ox = ca[i & 7] * rr / W, oy = sa[(i + (i >= 8)) & 7] * rr / H; TVTX v[6];
+        float px[6] = { 0, 1, 0, 1, 1, 0 }, py[6] = { 0, 0, 1, 0, 1, 1 };
+        if (i >= 8) ox = ca[(i + 1) & 7] * rr / W;
+        for (k = 0; k < 6; k++) { v[k].x = px[k] * W - 0.5f; v[k].y = py[k] * H - 0.5f; v[k].z = 0; v[k].rhw = 1; v[k].col = 0xFF000000 | w * 0x010101;
+            v[k].u = px[k] + ox; v[k].v = py[k] + oy; }
+        dp(dev, 4, 2, v, sizeof(TVTX));
+    }
+    for (i = 0; i < 9; i++) sts(dev, st[i], id[i], o[i]);
+    srs(dev, 60, tf); srs(dev, 19, 5); srs(dev, 20, 6); srs(dev, 171, 1);
+}
+static void fx_fringe(void *dev, int g)
+{
+    PFN_uu srs = (PFN_uu)VT(dev)[D_SetRenderState]; PFN_uuu sts = (PFN_uuu)VT(dev)[D_SetTSS]; DWORD o[3]; float e = g * 0.0012f; int i;
+    for (i = 0; i < 3; i++) ((PFN_uup)VT(dev)[D_GetTSS])(dev, 0, i + 1, &o[i]);
+    sts(dev, 0, 1, 3 /*SELECTARG2*/); sts(dev, 0, 3, 0 /*DIFFUSE*/);
+    srs(dev, 19, 1 /*ZERO*/); srs(dev, 20, 3 /*SRCCOLOR*/); srs(dev, 171, 1);
+    fx_oquad(0xFF00FF00, 1);   /* keep only green */
+    sts(dev, 0, 1, 4 /*MODULATE*/); sts(dev, 0, 2, 2); srs(dev, 19, 2); srs(dev, 20, 2);
+    fx_oquad(0xFFFF0000, 1.0f - e); fx_oquad(0xFF0000FF, 1.0f + e);   /* red larger, blue smaller */
+    for (i = 0; i < 3; i++) sts(dev, 0, i + 1, o[i]);
+    srs(dev, 19, 5); srs(dev, 20, 6);
+}
+static void ph_tint(void)   /* after fx_draw, before the colour correction */
+{
+    const PH_STY *p = &ph_sty[EF(style)]; PFN_uu srs = (PFN_uu)VT(g_dev)[D_SetRenderState];
+    if (p->tint) cc_quad(9, 3, 1, 0xFF000000 | p->tint);   /* dest * 2 * tint */
+    if (p->lift) { cc_quad(1, 3, 1, cc_grey(255 - p->lift)); cc_quad(2, 2, 1, cc_grey(p->lift)); }
+    flush(); srs(g_dev, 19, 5); srs(g_dev, 20, 6); srs(g_dev, 171, 1);
+}
+static void ph_grain(void)
+{
+    void *dev = g_dev; static DWORD seed = 12345; static const BYTE id[6] = { 2, 13, 14, 16, 17, 18 }; DWORD o[6];
+    PFN_uu srs = (PFN_uu)VT(dev)[D_SetRenderState]; PFN_uuu sts = (PFN_uuu)VT(dev)[D_SetTSS]; PFN_DPUP dp = o_DPUP ? o_DPUP : (PFN_DPUP)VT(dev)[D_DrawPrimitiveUP];
+    int amp = EF(grain) * 6, i, x, y; float W = (float)g_bbw, H = (float)g_bbh, ts = g_bbh / 1080.0f * 1.3f, du, dv; TVTX v[6];
+    float px[6] = { 0, 1, 0, 1, 1, 0 }, py[6] = { 0, 0, 1, 0, 1, 1 };
+    if (!g_gr_tex && ((HRESULT (WINAPI *)(void *, UINT, UINT, UINT, DWORD, DWORD, DWORD, void **))VT(dev)[20])(dev, 256, 256, 1, 0, 21 /*A8R8G8B8*/, 1 /*MANAGED*/, &g_gr_tex) < 0) { g_gr_tex = 0; return; }
+    if (!g_gr_tex) return;
+    if (amp != g_gr_amp) {   /* fill: grey 128 +- amp, triangular distribution */
+        struct { int pitch; BYTE *bits; } lr;
+        if (((HRESULT (WINAPI *)(void *, UINT, void *, const void *, DWORD))VT(g_gr_tex)[16])(g_gr_tex, 0, &lr, 0, 0) < 0) return;
+        for (y = 0; y < 256; y++) for (x = 0; x < 256; x++) {
+            int n; seed = seed * 1103515245 + 12345; n = (int)((seed >> 16) & 255) + (int)((seed >> 8) & 255) - 255;
+            n = 128 + n * amp / 255; ((DWORD *)(lr.bits + y * lr.pitch))[x] = 0xFF000000 | (DWORD)n * 0x010101;
+        }
+        ((HRESULT (WINAPI *)(void *, UINT))VT(g_gr_tex)[17])(g_gr_tex, 0);
+        g_gr_amp = amp;
+    }
+    if (ts < 1) ts = 1;
+    seed = seed * 1103515245 + 12345; du = (float)((seed >> 8) & 255) / 256.0f; dv = (float)((seed >> 16) & 255) / 256.0f;
+    flush();
+    for (i = 0; i < 6; i++) ((PFN_uup)VT(dev)[D_GetTSS])(dev, 0, id[i], &o[i]);
+    sts(dev, 0, 2, 2); sts(dev, 0, 13, 1 /*WRAP*/); sts(dev, 0, 14, 1); sts(dev, 0, 16, 2); sts(dev, 0, 17, 2); sts(dev, 0, 18, 0);
+    srs(dev, 19, 9 /*DESTCOLOR*/); srs(dev, 20, 3 /*SRCCOLOR*/); srs(dev, 171, 1);
+    ((PFN_upv)VT(dev)[D_SetTexture])(dev, 0, g_gr_tex);
+    ((PFN_u)VT(dev)[D_SetVertexShader])(dev, 0x144);
+    for (i = 0; i < 6; i++) { v[i].x = px[i] * W - 0.5f; v[i].y = py[i] * H - 0.5f; v[i].z = 0; v[i].rhw = 1; v[i].col = 0xFFFFFFFF;
+        v[i].u = du + px[i] * W / (256.0f * ts); v[i].v = dv + py[i] * H / (256.0f * ts); }
+    dp(dev, 4, 2, v, sizeof(TVTX));
+    ((PFN_upv)VT(dev)[D_SetTexture])(dev, 0, 0);
+    ((PFN_u)VT(dev)[D_SetVertexShader])(dev, 0x44);
+    for (i = 0; i < 6; i++) sts(dev, 0, id[i], o[i]);
+    srs(dev, 19, 5); srs(dev, 20, 6);
+}
+static void ph_post(void)   /* after the colour correction: film grain, frame bars */
+{
+    int fm = EF(bars);
+    if (EF(grain)) ph_grain();
+    if (fm > 0 && fm < NPHFMT) {
+        float W = (float)g_bbw, H = (float)g_bbh, a = ph_fmt[fm].a, d;
+        if (W / H > a) { d = (W - H * a) * 0.5f; if (d >= 1) { rect(0, 0, d, H + 1, 0xFF000000); rect(W - d, 0, d + 1, H + 1, 0xFF000000); } }
+        else { d = (H - W / a) * 0.5f; if (d >= 1) { rect(0, 0, W + 1, d, 0xFF000000); rect(0, H - d, W + 1, d + 1, 0xFF000000); } }
+        flush();
+    }
+}
+static void fx_band(float *c, float *hb, float *tz)   /* tilt-shift: centre, half sharp band, transition zone (pixels) */
+{
+    float H = (float)g_fx_h;
+    *c = H * g_fx_tpos / 10.0f; *hb = H * (0.02f + g_fx_tw * 0.03f); *tz = H * 0.14f;
+}
+static void fx_draw(void)
+{
+    void *dev = g_dev; DWORD old[7]; static const DWORD ids[7] = { 2, 5, 13, 14, 16, 17, 18 }; int i, k, need = 0; float sc = g_fx_h / 1080.0f, H = (float)g_fx_h;
+    static int lp = -1, lw = -1, ls = -1;
+    PFN_uu srs = (PFN_uu)VT(dev)[D_SetRenderState]; PFN_uuu sts = (PFN_uuu)VT(dev)[D_SetTSS];
+    if (!g_fx_ok || !g_fx_tex || (int)g_fx_w != g_bbw || (int)g_fx_h != g_bbh) return;
+    if (g_fx_tpos != lp || g_fx_tw != lw || g_fx_ts != ls) { if (lp >= 0) g_fx_markt = GetTickCount() + 2000; lp = g_fx_tpos; lw = g_fx_tw; ls = g_fx_ts; }   /* show the focus band */
+    if (sc < 0.5f) sc = 0.5f;
+    flush();
+    for (i = 0; i < 7; i++) ((PFN_uup)VT(dev)[D_GetTSS])(dev, 0, ids[i], &old[i]);
+    sts(dev, 0, 2, 2 /*TEXTURE*/); sts(dev, 0, 5, 0 /*DIFFUSE*/);   /* colour = texture, alpha = vertex alpha */
+    sts(dev, 0, 13, 3); sts(dev, 0, 14, 3); sts(dev, 0, 16, 2); sts(dev, 0, 17, 2); sts(dev, 0, 18, 0);   /* clamp, linear, no mip */
+    srs(dev, 19, 5); srs(dev, 20, 6); srs(dev, 171, 1);
+    ((PFN_upv)VT(dev)[D_SetTexture])(dev, 0, g_fx_tex);
+    ((PFN_u)VT(dev)[D_SetVertexShader])(dev, 0x144 /*XYZRHW|DIFFUSE|TEX1*/);
+    if (ph_sty[EF(style)].k) { fx_sat(dev, ph_sty[EF(style)].k, ph_sty[EF(style)].de); need = 1; }   /* v1.10: colour style */
+    if (FX_MINI() && (!need || fx_recopy(dev))) { fx_sat(dev, g_fx_mini * 16, 0); need = 1; }   /* v1.09: saturation first, the blur steps copy the result */
+    if (g_fx_blur && g_cc_on) {   /* soft focus over the whole image; strong settings in two steps */
+        float ys[2] = { 0, H }, m[2] = { 1, 1 }, r = (0.8f + g_fx_blur * 0.6f) * sc;
+        if (!need || fx_recopy(dev)) { fx_passes(ys, m, 2, r); need = 1; if (g_fx_blur > 5 && fx_recopy(dev)) fx_passes(ys, m, 2, r * 2.5f); }
+    }
+    if (g_fx_tilt && g_fx_ts && g_cc_on) {   /* v1.09: three blur steps (radius x1, x2.5, x6); each step starts further away from the sharp band,
+                                     so the blur grows with the distance; rows: top, transition, sharp band, transition, bottom */
+        static const float rm[3] = { 1.0f, 2.5f, 6.0f };
+        float c, hb, tz, r0 = (1.0f + g_fx_ts * 0.5f) * sc;
+        fx_band(&c, &hb, &tz);
+        for (k = 0; k < 3; k++) {
+            float e0 = hb + tz * k * 0.5f, e1 = e0 + tz, ys[6], m[6] = { 1, 1, 0, 0, 1, 1 };
+            if (need && !fx_recopy(dev)) break;
+            ys[1] = c - e1; ys[2] = c - e0; ys[3] = c + e0; ys[4] = c + e1;
+            ys[0] = ys[1] < 0 ? ys[1] : 0; ys[5] = ys[4] > H ? ys[4] : H;
+            fx_passes(ys, m, 6, r0 * rm[k]); need = 1;
+        }
+    }
+    if (EF(glow) && (!need || fx_recopy(dev))) { fx_glow(dev, EF(glow), (5.0f + EF(glow) * 1.5f) * sc); need = 1; }   /* v1.10 */
+    if (EF(ca) && (!need || fx_recopy(dev))) { fx_fringe(dev, EF(ca)); need = 1; }
+    ((PFN_upv)VT(dev)[D_SetTexture])(dev, 0, 0);
+    ((PFN_u)VT(dev)[D_SetVertexShader])(dev, 0x44);
+    for (i = 0; i < 7; i++) sts(dev, 0, ids[i], old[i]);
+    sts(dev, 0, 2, 0);   /* overlay state: COLORARG1 = DIFFUSE */
+}
+static void fx_mark(void)   /* v1.09: for 2 s after a tilt-shift setting changed: sharp band (orange) and end of the transition (faint) */
+{
+    float c, hb, tz, W = (float)g_bbw, l = (float)(g_bbh >= 1000 ? 2 : 1);
+    fx_band(&c, &hb, &tz);
+    rect(0, c - hb, W, 2 * hb, 0x18FF8040);
+    rect(0, c - hb - l, W, l, 0xE0FF8040); rect(0, c + hb, W, l, 0xE0FF8040);
+    rect(0, c - hb - tz - l, W, l, 0x60FFFFFF); rect(0, c + hb + tz, W, l, 0x60FFFFFF);
+    flush();
 }
 /* ---- v0.81: screenshot. The front buffer (what is on screen, also with MSAA) is read after Present, cut to the
    game window and saved as PNG (uncompressed deflate blocks, no library needed). ---- */
@@ -3319,13 +3990,13 @@ static int png_write(const char *path, const BYTE *rgb, int w, int h)   /* rgb: 
     CloseHandle(f); VirtualFree(z, 0, 0x8000);
     return 1;
 }
-static void shot_save(void *dev)
+static BYTE *fb_grab(void *dev, int *pw, int *ph)   /* v1.07 (from shot_save): front buffer cut to the game window as PNG rows (filter byte + RGB), VirtualFree */
 {
     DWORD dm[4]; void *surf = 0; DWORD lr[2]; long rc[4] = { 0, 0, 0, 0 }, pt[2] = { 0, 0 }; int x0 = 0, y0 = 0, w, h, x, y;
-    struct { DWORD cb; long mon[4], work[4]; DWORD fl; } mi; BYTE *rgb; char path[300], b[200]; WORD t[8];
-    if (((HRESULT (WINAPI *)(void *, DWORD *))VT(dev)[8])(dev, dm) < 0) { logw("Screenshot: GetDisplayMode fehlgeschlagen"); return; }
-    if (((HRESULT (WINAPI *)(void *, UINT, UINT, DWORD, void **))VT(dev)[27])(dev, dm[0], dm[1], 21 /*A8R8G8B8*/, &surf) < 0 || !surf) { logw("Screenshot: CreateImageSurface fehlgeschlagen"); return; }
-    if (((HRESULT (WINAPI *)(void *, void *))VT(dev)[30])(dev, surf) < 0) { logw("Screenshot: GetFrontBuffer fehlgeschlagen"); ((PFN_v)VT(surf)[2])(surf); return; }
+    struct { DWORD cb; long mon[4], work[4]; DWORD fl; } mi; BYTE *rgb;
+    if (((HRESULT (WINAPI *)(void *, DWORD *))VT(dev)[8])(dev, dm) < 0) { logw("Screenshot: GetDisplayMode fehlgeschlagen"); return 0; }
+    if (((HRESULT (WINAPI *)(void *, UINT, UINT, DWORD, void **))VT(dev)[27])(dev, dm[0], dm[1], 21 /*A8R8G8B8*/, &surf) < 0 || !surf) { logw("Screenshot: CreateImageSurface fehlgeschlagen"); return 0; }
+    if (((HRESULT (WINAPI *)(void *, void *))VT(dev)[30])(dev, surf) < 0) { logw("Screenshot: GetFrontBuffer fehlgeschlagen"); ((PFN_v)VT(surf)[2])(surf); return 0; }
     w = dm[0]; h = dm[1];
     if (g_hwnd && GetClientRect(g_hwnd, rc) && ClientToScreen(g_hwnd, pt)) {   /* cut to the game window (screen -> monitor coordinates) */
         mi.cb = sizeof(mi);
@@ -3334,13 +4005,19 @@ static void shot_save(void *dev)
         if (x0 < 0) { w += x0; x0 = 0; } if (y0 < 0) { h += y0; y0 = 0; }
         if (x0 + w > (int)dm[0]) w = dm[0] - x0; if (y0 + h > (int)dm[1]) h = dm[1] - y0;
     }
-    if (w <= 0 || h <= 0 || ((HRESULT (WINAPI *)(void *, DWORD *, void *, DWORD))VT(surf)[9])(surf, lr, 0, 0x10 /*READONLY*/) < 0) { logw("Screenshot: LockRect fehlgeschlagen"); ((PFN_v)VT(surf)[2])(surf); return; }
+    if (w <= 0 || h <= 0 || ((HRESULT (WINAPI *)(void *, DWORD *, void *, DWORD))VT(surf)[9])(surf, lr, 0, 0x10 /*READONLY*/) < 0) { logw("Screenshot: LockRect fehlgeschlagen"); ((PFN_v)VT(surf)[2])(surf); return 0; }
     rgb = VirtualAlloc(0, (DWORD)h * (w * 3 + 1), 0x3000, 0x04);
     if (rgb) for (y = 0; y < h; y++) {
         const BYTE *s = (const BYTE *)lr[1] + (y0 + y) * (int)lr[0] + x0 * 4; BYTE *d = rgb + y * (w * 3 + 1);
         *d++ = 0; for (x = 0; x < w; x++, s += 4) { *d++ = s[2]; *d++ = s[1]; *d++ = s[0]; }
     }
     ((HRESULT (WINAPI *)(void *))VT(surf)[10])(surf); ((PFN_v)VT(surf)[2])(surf);
+    *pw = w; *ph = h;
+    return rgb;
+}
+static void shot_save(void *dev)
+{
+    int w, h; BYTE *rgb = fb_grab(dev, &w, &h); char path[300], b[200]; WORD t[8];
     if (!rgb) return;
     wsprintfA(path, "%s" MODDIR "screenshots", g_dir); CreateDirectoryA(path, 0);
     GetLocalTime(t);
@@ -3350,6 +4027,270 @@ static void shot_save(void *dev)
     g_fcmsgt = 90;
     VirtualFree(rgb, 0, 0x8000);
 }
+
+/* ---- v1.07: time-lapse as animated GIF (own writer, no library): fixed palette 6x7x6 colours with 4x4 ordered
+   dithering, LZW as in the classic GIF encoder (hash 5003, codes up to 12 bits, clear code when the table is full),
+   20 frames per second, endless loop. Frames are downscaled while grabbing and appended at once (no frame buffer list).
+   Optional: every frame also as PNG in screenshots\<name>\. ---- */
+#define GIF_HS 5003
+static HANDLE g_gif = INVALID_HANDLE_VALUE; static BYTE *g_gifpx; static int g_gifw, g_gifh;
+static BYTE g_gb[256]; static int g_gbn, g_gaccn, g_gbits, g_gmax, g_gnext, g_gclr; static DWORD g_gacc;
+static int g_ghtab[GIF_HS]; static unsigned short g_gctab[GIF_HS];
+static void gif_wr(const void *p, DWORD n) { DWORD wr; WriteFile(g_gif, p, n, &wr, 0); }
+static void gif_byte(int b) { g_gb[1 + g_gbn++] = (BYTE)b; if (g_gbn == 255) { g_gb[0] = 255; gif_wr(g_gb, 256); g_gbn = 0; } }
+static void gif_out(int code)
+{
+    g_gacc |= (DWORD)code << g_gaccn; g_gaccn += g_gbits;
+    while (g_gaccn >= 8) { gif_byte(g_gacc & 255); g_gacc >>= 8; g_gaccn -= 8; }
+    if (g_gclr) { g_gbits = 9; g_gmax = 511; g_gclr = 0; }
+    else if (g_gnext > g_gmax) { g_gbits++; g_gmax = g_gbits == 12 ? 4096 : (1 << g_gbits) - 1; }
+}
+static void gif_lzw(const BYTE *px, int n)
+{
+    int i, ent, c, h, disp; long fc; BYTE m = 8;
+    gif_wr(&m, 1);
+    g_gbn = 0; g_gacc = 0; g_gaccn = 0; g_gbits = 9; g_gmax = 511; g_gnext = 258; g_gclr = 0;
+    memset(g_ghtab, 0xFF, sizeof g_ghtab);
+    gif_out(256);
+    ent = px[0];
+    for (i = 1; i < n; i++) {
+        c = px[i]; fc = ((long)c << 12) + ent; h = (c << 4) ^ ent;
+        if (g_ghtab[h] == fc) { ent = g_gctab[h]; continue; }
+        if (g_ghtab[h] >= 0) {
+            disp = h ? GIF_HS - h : 1;
+            for (;;) { if ((h -= disp) < 0) h += GIF_HS; if (g_ghtab[h] == fc) break; if (g_ghtab[h] < 0) break; }
+            if (g_ghtab[h] == fc) { ent = g_gctab[h]; continue; }
+        }
+        gif_out(ent); ent = c;
+        if (g_gnext < 4096) { g_gctab[h] = (unsigned short)g_gnext++; g_ghtab[h] = fc; }
+        else { memset(g_ghtab, 0xFF, sizeof g_ghtab); g_gnext = 258; g_gclr = 1; gif_out(256); }
+    }
+    gif_out(ent); gif_out(257);
+    if (g_gaccn > 0) gif_byte(g_gacc & 255);
+    if (g_gbn) { g_gb[0] = (BYTE)g_gbn; gif_wr(g_gb, g_gbn + 1); }
+    m = 0; gif_wr(&m, 1);
+}
+static int gif_open(const char *path, int w, int h)
+{
+    BYTE hd[13 + 768 + 19]; int i;
+    g_gif = CreateFileA(path, GENERIC_WRITE, 0, 0, CREATE_ALWAYS, 0, 0);
+    if (g_gif == INVALID_HANDLE_VALUE) return 0;
+    memcpy(hd, "GIF89a", 6); hd[6] = (BYTE)w; hd[7] = (BYTE)(w >> 8); hd[8] = (BYTE)h; hd[9] = (BYTE)(h >> 8); hd[10] = 0xF7; hd[11] = 0; hd[12] = 0;
+    for (i = 0; i < 256; i++) { BYTE *p = hd + 13 + i * 3; int r = i / 42, g = i / 6 % 7, b = i % 6;
+        if (i >= 252) r = g = b = 0;
+        p[0] = (BYTE)(r * 255 / 5); p[1] = (BYTE)(g * 255 / 6); p[2] = (BYTE)(b * 255 / 5); }
+    memcpy(hd + 781, "\x21\xFF\x0BNETSCAPE2.0\x03\x01\x00\x00\x00", 19);   /* endless loop */
+    gif_wr(hd, sizeof hd);
+    return 1;
+}
+static void gif_frame(void)   /* v1.09: delay in 1/100 s alternates at 30 frames/s (3, 3, 4) so the clip keeps its length */
+{
+    BYTE ge[8] = { 0x21, 0xF9, 0x04, 0x00, 5, 0, 0, 0 }, id[10] = { 0x2C, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
+    ge[4] = (BYTE)((g_tl_n + 1) * 100 / g_tl_fps - g_tl_n * 100 / g_tl_fps);
+    id[5] = (BYTE)g_gifw; id[6] = (BYTE)(g_gifw >> 8); id[7] = (BYTE)g_gifh; id[8] = (BYTE)(g_gifh >> 8);
+    gif_wr(ge, 8); gif_wr(id, 10);
+    gif_lzw(g_gifpx, g_gifw * g_gifh);
+}
+/* ---- v1.09: time-lapse as MP4 video through Windows Media Foundation (mfplat.dll/mfreadwrite.dll, loaded at runtime):
+   Sink Writer with RGB32 input (top-down, converted by Windows), H.265 (HEVC) if Windows has an encoder for it, else H.264
+   (High profile). Hardware encoders are allowed. One sample per time-lapse frame, written at once (no frame list). ---- */
+typedef HRESULT (WINAPI *PFN_MFStartup)(DWORD, DWORD);
+typedef HRESULT (WINAPI *PFN_MFp)(void **);
+typedef HRESULT (WINAPI *PFN_MFCreateAttributes)(void **, UINT);
+typedef HRESULT (WINAPI *PFN_MFCreateMemoryBuffer)(DWORD, void **);
+typedef HRESULT (WINAPI *PFN_MFCreateSinkWriterFromURL)(const WORD *, void *, void *, void **);
+typedef HRESULT (WINAPI *PFN_CoInit)(void *, DWORD);
+typedef HRESULT (WINAPI *PFN_SetGUID)(void *, const GUID *, const GUID *);
+typedef HRESULT (WINAPI *PFN_SetU32)(void *, const GUID *, UINT);
+typedef HRESULT (WINAPI *PFN_SetU64)(void *, const GUID *, ULONGLONG);
+typedef DWORD (WINAPI *PFN_MFRel)(void *);
+static const GUID MFG_MAJOR = { 0x48eba18e, 0xf8c9, 0x4687, { 0xbf, 0x11, 0x0a, 0x74, 0xc9, 0xf9, 0x6a, 0x8f } };
+static const GUID MFG_SUBTYPE = { 0xf7e34c9a, 0x42e8, 0x4714, { 0xb7, 0x4b, 0xcb, 0x29, 0xd7, 0x2c, 0x35, 0xe5 } };
+static const GUID MFG_BITRATE = { 0x20332624, 0xfb0d, 0x4d9e, { 0xbd, 0x0d, 0xcb, 0xf6, 0x78, 0x6c, 0x10, 0x2e } };
+static const GUID MFG_INTERLACE = { 0xe2724bb8, 0xe676, 0x4806, { 0xb4, 0xb2, 0xa8, 0xd6, 0xef, 0xb4, 0x4c, 0xcd } };
+static const GUID MFG_FSIZE = { 0x1652c33d, 0xd6b2, 0x4012, { 0xb8, 0x34, 0x72, 0x03, 0x08, 0x49, 0xa3, 0x7d } };
+static const GUID MFG_FRATE = { 0xc459a2e8, 0x3d2c, 0x4e44, { 0xb1, 0x32, 0xfe, 0xe5, 0x15, 0x6c, 0x7b, 0xb0 } };
+static const GUID MFG_PAR = { 0xc6376a1e, 0x8d0a, 0x4027, { 0xbe, 0x45, 0x6d, 0x9a, 0x0a, 0xd3, 0x9b, 0xb6 } };
+static const GUID MFG_STRIDE = { 0x644b4e48, 0x1e02, 0x4516, { 0xb0, 0xeb, 0xc0, 0x1c, 0xa9, 0xd4, 0x9a, 0xc6 } };
+static const GUID MFG_PROFILE = { 0xad76a80b, 0x2d5c, 0x4e0b, { 0xb3, 0x75, 0x64, 0xe5, 0x20, 0x13, 0x70, 0x36 } };
+static const GUID MFG_HWTRANS = { 0xa634a91c, 0x822b, 0x41b9, { 0xa4, 0x94, 0x4d, 0xe4, 0x64, 0x36, 0x12, 0xb0 } };
+static const GUID MFG_VIDEO = { 0x73646976, 0x0000, 0x0010, { 0x80, 0x00, 0x00, 0xaa, 0x00, 0x38, 0x9b, 0x71 } };
+static const GUID MFG_RGB32 = { 0x00000016, 0x0000, 0x0010, { 0x80, 0x00, 0x00, 0xaa, 0x00, 0x38, 0x9b, 0x71 } };
+static const GUID MFG_H264 = { 0x34363248, 0x0000, 0x0010, { 0x80, 0x00, 0x00, 0xaa, 0x00, 0x38, 0x9b, 0x71 } };
+static const GUID MFG_HEVC = { 0x43564548, 0x0000, 0x0010, { 0x80, 0x00, 0x00, 0xaa, 0x00, 0x38, 0x9b, 0x71 } };
+static int g_mf_ld; static PFN_MFp mf_type, mf_sample; static PFN_MFCreateAttributes mf_attr; static PFN_MFCreateMemoryBuffer mf_buf; static PFN_MFCreateSinkWriterFromURL mf_writer;
+static void *g_mfw; static DWORD g_mfsi; static int g_mfvw, g_mfvh, g_mffps, g_mfn;
+#define MFREL(o) ((PFN_MFRel)VT(o)[2])(o)
+static int mf_load(void)   /* once: 1 = Media Foundation usable */
+{
+    HMODULE p, r, o; PFN_MFStartup st;
+    if (g_mf_ld) return g_mf_ld > 0;
+    g_mf_ld = -1;
+    if (!(p = LoadLibraryA("mfplat.dll")) || !(r = LoadLibraryA("mfreadwrite.dll"))) { logw("MP4: Media Foundation fehlt (Windows N?)"); return 0; }
+    st = (PFN_MFStartup)GetProcAddress(p, "MFStartup"); mf_type = (PFN_MFp)GetProcAddress(p, "MFCreateMediaType"); mf_sample = (PFN_MFp)GetProcAddress(p, "MFCreateSample");
+    mf_attr = (PFN_MFCreateAttributes)GetProcAddress(p, "MFCreateAttributes"); mf_buf = (PFN_MFCreateMemoryBuffer)GetProcAddress(p, "MFCreateMemoryBuffer");
+    mf_writer = (PFN_MFCreateSinkWriterFromURL)GetProcAddress(r, "MFCreateSinkWriterFromURL");
+    if (!st || !mf_type || !mf_sample || !mf_attr || !mf_buf || !mf_writer) { logw("MP4: Media-Foundation-Funktionen fehlen"); return 0; }
+    if ((o = LoadLibraryA("ole32.dll"))) { PFN_CoInit ci = (PFN_CoInit)GetProcAddress(o, "CoInitializeEx"); if (ci) ci(0, 2 /*APARTMENTTHREADED*/); }   /* already set up: ignored */
+    if (st(0x00020070 /*MF_VERSION*/, 0) < 0) { logw("MP4: MFStartup fehlgeschlagen"); return 0; }
+    g_mf_ld = 1;
+    return 1;
+}
+static void *mf_vtype(const GUID *sub, int w, int h, int fps, UINT br)   /* video media type; br = 0: RGB32 input (top-down) */
+{
+    void *t = 0;
+    if (mf_type(&t) < 0 || !t) return 0;
+    ((PFN_SetGUID)VT(t)[24])(t, &MFG_MAJOR, &MFG_VIDEO); ((PFN_SetGUID)VT(t)[24])(t, &MFG_SUBTYPE, sub);
+    ((PFN_SetU32)VT(t)[21])(t, &MFG_INTERLACE, 2 /*PROGRESSIVE*/);
+    ((PFN_SetU64)VT(t)[22])(t, &MFG_FSIZE, (ULONGLONG)w << 32 | (UINT)h);
+    ((PFN_SetU64)VT(t)[22])(t, &MFG_FRATE, (ULONGLONG)fps << 32 | 1);
+    ((PFN_SetU64)VT(t)[22])(t, &MFG_PAR, (ULONGLONG)1 << 32 | 1);
+    if (br) { ((PFN_SetU32)VT(t)[21])(t, &MFG_BITRATE, br); if (sub == &MFG_H264) ((PFN_SetU32)VT(t)[21])(t, &MFG_PROFILE, 100 /*HIGH*/); }
+    else ((PFN_SetU32)VT(t)[21])(t, &MFG_STRIDE, (UINT)(w * 4));
+    return t;
+}
+static int mf_try(const WORD *wp, int hevc, int w, int h, int fps)
+{
+    void *a = 0, *wr = 0, *to, *ti; HRESULT hr = -1; char b[120];
+    double bpp = hevc ? 0.10 : 0.16;   /* bits per pixel and frame */
+    if (mf_attr(&a, 1) >= 0 && a) ((PFN_SetU32)VT(a)[21])(a, &MFG_HWTRANS, 1);
+    if (mf_writer(wp, 0, a, &wr) < 0 || !wr) { if (a) MFREL(a); logw("MP4: Datei nicht schreibbar"); return 0; }
+    if (a) MFREL(a);
+    to = mf_vtype(hevc ? &MFG_HEVC : &MFG_H264, w, h, fps, (UINT)(bpp * w * h * fps));
+    ti = mf_vtype(&MFG_RGB32, w, h, fps, 0);
+    if (to && ti && (hr = ((HRESULT (WINAPI *)(void *, void *, DWORD *))VT(wr)[3])(wr, to, &g_mfsi)) >= 0)          /* AddStream */
+        if ((hr = ((HRESULT (WINAPI *)(void *, DWORD, void *, void *))VT(wr)[4])(wr, g_mfsi, ti, 0)) >= 0)          /* SetInputMediaType */
+            hr = ((HRESULT (WINAPI *)(void *))VT(wr)[5])(wr);                                                        /* BeginWriting */
+    if (to) MFREL(to); if (ti) MFREL(ti);
+    if (hr < 0) { wsprintfA(b, "MP4: %s %dx%d nicht moeglich, hr=0x%08X", hevc ? "H.265" : "H.264", w, h, hr); logw(b); MFREL(wr); return 0; }
+    g_mfw = wr;
+    return 1;
+}
+static int mf_open(const char *path, int w, int h, int fps, int hevc)   /* w, h even; hevc: try H.265 first; returns 1, 2 = H.265 */
+{
+    WORD wp[300]; int i;
+    if (!mf_load()) return 0;
+    for (i = 0; path[i] && i < 299; i++) wp[i] = (BYTE)path[i];
+    wp[i] = 0;
+    g_mfvw = w; g_mfvh = h; g_mffps = fps; g_mfn = 0;
+    if (hevc && mf_try(wp, 1, w, h, fps)) return 2;
+    return mf_try(wp, 0, w, h, fps);
+}
+static BYTE *mf_lock(void **pb)   /* buffer for the next frame (w*h BGRX, top-down) */
+{
+    void *b = 0; BYTE *p = 0; DWORD mx, cur;
+    *pb = 0;
+    if (!g_mfw || mf_buf((DWORD)(g_mfvw * g_mfvh * 4), &b) < 0 || !b) return 0;
+    if (((HRESULT (WINAPI *)(void *, BYTE **, DWORD *, DWORD *))VT(b)[3])(b, &p, &mx, &cur) < 0 || !p) { MFREL(b); return 0; }
+    *pb = b;
+    return p;
+}
+static void mf_write(void *b)   /* after mf_lock + filling: unlock and append as next frame */
+{
+    void *s = 0; HRESULT hr = -1; LONGLONG d = 10000000LL / g_mffps;
+    ((HRESULT (WINAPI *)(void *))VT(b)[4])(b);                                                    /* Unlock */
+    ((HRESULT (WINAPI *)(void *, DWORD))VT(b)[6])(b, (DWORD)(g_mfvw * g_mfvh * 4));              /* SetCurrentLength */
+    if (mf_sample(&s) >= 0 && s) {
+        ((HRESULT (WINAPI *)(void *, void *))VT(s)[42])(s, b);                                    /* AddBuffer */
+        ((HRESULT (WINAPI *)(void *, LONGLONG))VT(s)[36])(s, d * g_mfn);                         /* SetSampleTime */
+        ((HRESULT (WINAPI *)(void *, LONGLONG))VT(s)[38])(s, d);                                 /* SetSampleDuration */
+        hr = ((HRESULT (WINAPI *)(void *, DWORD, void *))VT(g_mfw)[6])(g_mfw, g_mfsi, s);       /* WriteSample */
+        MFREL(s);
+    }
+    MFREL(b);
+    if (hr < 0) { char t[80]; wsprintfA(t, "MP4: WriteSample hr=0x%08X", hr); logw(t); }
+    g_mfn++;
+}
+static void mf_close(void)
+{
+    HRESULT hr;
+    if (!g_mfw) return;
+    hr = ((HRESULT (WINAPI *)(void *))VT(g_mfw)[11])(g_mfw);                                      /* Finalize */
+    if (hr < 0) { char t[80]; wsprintfA(t, "MP4: Finalize hr=0x%08X", hr); logw(t); }
+    MFREL(g_mfw); g_mfw = 0;
+}
+static void tl_finish(void)
+{
+    char b[160];
+    if (!g_tl_on) return;
+    g_tl_on = 0;
+    if (g_gif != INVALID_HANDLE_VALUE) { BYTE e = 0x3B; gif_wr(&e, 1); CloseHandle(g_gif); g_gif = INVALID_HANDLE_VALUE; }
+    if (g_gifpx) { VirtualFree(g_gifpx, 0, 0x8000); g_gifpx = 0; }
+    mf_close();   /* v1.09 */
+    wsprintfA(b, "Zeitraffer beendet: %s (%s), %d Bilder", g_tl_name, tl_fmt[g_tl_fi].name, g_tl_n); logw(b);
+    g_fcmsg = g_tl_n ? TR("ZEITRAFFER GESPEICHERT (SCREENSHOTS)", "TIME-LAPSE SAVED (SCREENSHOTS)") : TR("ZEITRAFFER OHNE BILDER", "TIME-LAPSE WITHOUT FRAMES"); g_fcmsgt = 180;
+}
+static void tl_init(int w, int h)   /* v1.09: first frame: open GIF and/or MP4 with the size of the grabbed image */
+{
+    char path[300], b[160]; int f = tl_fmt[g_tl_fi].f, vw, vh;
+    g_tl_init = 1;
+    wsprintfA(path, "%s" MODDIR "screenshots", g_dir); CreateDirectoryA(path, 0);
+    if (f & 1) {
+        g_gifw = tl_wid[g_tl_wi]; if (g_gifw > w) g_gifw = w; g_gifh = h * g_gifw / w; if (g_gifh < 1) g_gifh = 1;
+        g_gifpx = VirtualAlloc(0, (DWORD)(g_gifw * g_gifh), 0x3000, 0x04);
+        wsprintfA(path, "%s" MODDIR "screenshots\%s.gif", g_dir, g_tl_name);
+        if (!g_gifpx || !gif_open(path, g_gifw, g_gifh)) { logw("Zeitraffer: GIF nicht schreibbar"); if (g_gifpx) { VirtualFree(g_gifpx, 0, 0x8000); g_gifpx = 0; } }
+    }
+    if (f & 2) {
+        vw = tl_vwid[g_tl_vi]; if (!vw || vw > w) vw = w; vh = (int)((double)h * vw / w);
+        vw &= ~1; vh &= ~1;
+        wsprintfA(path, "%s" MODDIR "screenshots\%s.mp4", g_dir, g_tl_name);
+        if (vw >= 16 && vh >= 16) g_tl_mp4 = mf_open(path, vw, vh, g_tl_fps, (f & 4) != 0);
+        wsprintfA(b, "Zeitraffer MP4 %dx%d %d B/s: %s", vw, vh, g_tl_fps, g_tl_mp4 == 2 ? "H.265" : g_tl_mp4 ? "H.264" : "nicht moeglich"); logw(b);
+        if ((f & 4) && g_tl_mp4 == 1) { g_fcmsg = TR("KEIN H.265-ENCODER - MP4 WIRD H.264", "NO H.265 ENCODER - MP4 USES H.264"); g_fcmsgt = 240; }
+    }
+}
+static void tl_vframe(const BYTE *rgb, int w, int h)   /* v1.09: PNG rows (filter byte + RGB) -> BGRX in the MP4 size (4-sample average when smaller) */
+{
+    void *bf; BYTE *p = mf_lock(&bf); int x, y, k, vw = g_mfvw, vh = g_mfvh, st = w * 3 + 1;
+    if (!p) return;
+    for (y = 0; y < vh; y++) {
+        int ya = y * h / vh, yb = ((2 * y + 1) * h) / (2 * vh); const BYTE *ra, *rb; BYTE *d = p + y * vw * 4;
+        if (yb >= h) yb = h - 1;
+        ra = rgb + ya * st + 1; rb = rgb + yb * st + 1;
+        for (x = 0; x < vw; x++, d += 4) {
+            int xa = x * w / vw, xb = ((2 * x + 1) * w) / (2 * vw);
+            if (xb >= w) xb = w - 1;
+            if (vw == w && vh == h) { d[0] = ra[xa * 3 + 2]; d[1] = ra[xa * 3 + 1]; d[2] = ra[xa * 3]; }
+            else for (k = 0; k < 3; k++) d[2 - k] = (BYTE)((ra[xa * 3 + k] + ra[xb * 3 + k] + rb[xa * 3 + k] + rb[xb * 3 + k] + 2) >> 2);
+            d[3] = 0;
+        }
+    }
+    mf_write(bf);
+}
+static void tl_frame(void *dev)   /* after Present of a prepared frame: grab, then GIF (downscale + dither) and/or MP4, optional PNG */
+{
+    static const BYTE bay[16] = { 0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5 };
+    int w, h, x, y, k; BYTE *rgb; char path[300];
+    if (!g_tl_on) return;
+    if (!(rgb = fb_grab(dev, &w, &h))) { tl_finish(); return; }
+    if (!g_tl_init) { tl_init(w, h); if (g_gif == INVALID_HANDLE_VALUE && !g_tl_mp4) { VirtualFree(rgb, 0, 0x8000); tl_finish(); return; } }
+    if (g_gif != INVALID_HANDLE_VALUE) {
+        for (y = 0; y < g_gifh; y++) {
+            int ya = y * h / g_gifh, yb = ((2 * y + 1) * h) / (2 * g_gifh); const BYTE *ra, *rb;
+            if (yb >= h) yb = h - 1;
+            ra = rgb + ya * (w * 3 + 1) + 1; rb = rgb + yb * (w * 3 + 1) + 1;
+            for (x = 0; x < g_gifw; x++) {
+                int xa = x * w / g_gifw, xb = ((2 * x + 1) * w) / (2 * g_gifw), c[3], q[3], dt = 2 * bay[(y & 3) * 4 + (x & 3)] + 1;
+                if (xb >= w) xb = w - 1;
+                for (k = 0; k < 3; k++) c[k] = (ra[xa * 3 + k] + ra[xb * 3 + k] + rb[xa * 3 + k] + rb[xb * 3 + k] + 2) >> 2;
+                q[0] = (c[0] * 5 * 32 + dt * 255) / (255 * 32); q[1] = (c[1] * 6 * 32 + dt * 255) / (255 * 32); q[2] = (c[2] * 5 * 32 + dt * 255) / (255 * 32);
+                if (q[0] > 5) q[0] = 5; if (q[1] > 6) q[1] = 6; if (q[2] > 5) q[2] = 5;
+                g_gifpx[y * g_gifw + x] = (BYTE)(q[0] * 42 + q[1] * 6 + q[2]);
+            }
+        }
+        gif_frame();
+    }
+    if (g_tl_mp4) tl_vframe(rgb, w, h);   /* v1.09 */
+    if (g_tl_png) {
+        wsprintfA(path, "%s" MODDIR "screenshots\%s", g_dir, g_tl_name); CreateDirectoryA(path, 0);
+        wsprintfA(path, "%s" MODDIR "screenshots\%s\frame_%04d.png", g_dir, g_tl_name, g_tl_n);
+        png_write(path, rgb, w, h);
+    }
+    VirtualFree(rgb, 0, 0x8000);
+    g_tl_n++;
+    if (g_tl_n >= g_tl_total) tl_finish();
+}
 /* v0.96: g_mm_mid = minimap outline/frame/coordinates already drawn before the mouse cursor this frame */
 static void draw_overlay(void *dev, int mid)   /* mid = 1: only the minimap parts, inside the game scene (before the cursor) */
 {
@@ -3357,8 +4298,9 @@ static void draw_overlay(void *dev, int mid)   /* mid = 1: only the minimap part
 
     DWORD vpo[6], vpf[6]; int vpok;
     g_dev = dev;
+    if (!mid) { if (FX_WANT()) fx_copy(dev); else g_fx_ok = 0; }   /* v1.07: copy the image before the overlay scene */
     if (!mid && ((PFN_v)VT(dev)[D_BeginScene])(dev) < 0) return;
-    g_in_overlay = 1;
+    g_in_overlay = 1; if (g_es_pass) g_es_pass(1);   /* v1.05 */
     vpok = o_GVP && o_SVP && o_GVP(dev, vpo) >= 0;
     if (vpok) { vpf[0] = vpf[1] = 0; vpf[2] = g_bbw; vpf[3] = g_bbh; ((float *)vpf)[4] = 0; ((float *)vpf)[5] = 1; o_SVP(dev, vpf); }
     for (i = 0; i < NRS; i++) ((PFN_up)VT(dev)[D_GetRenderState])(dev, rs_ids[i], &rs_old[i]);
@@ -3380,18 +4322,23 @@ static void draw_overlay(void *dev, int mid)   /* mid = 1: only the minimap part
         float cw = g_bbh * g_menu_a, x0 = (g_bbw - cw) * 0.5f;
         if (x0 > 1) { rect(0, 0, x0 + 1, (float)g_bbh + 1, 0xFF000000); rect(x0 + cw, 0, x0 + 1, (float)g_bbh + 1, 0xFF000000); }
     }
+    if (!mid && FX_WANT()) fx_draw();   /* v1.07: soft focus / tilt-shift before the colour correction */
+    if (!mid && g_menu_a < 0.5f && (ph_sty[EF(style)].tint || ph_sty[EF(style)].lift)) ph_tint();   /* v1.10 */
     if (g_cc_on && g_menu_a < 0.5f && !mid) cc_draw();   /* v0.79: colour correction first, the mod's own displays stay unchanged */
+    if (!mid && (g_photo || g_cc_on) && g_menu_a < 0.5f) ph_post();   /* v1.10: film grain, frame bars */
+    if (!mid && g_shot <= 0 && g_fx_ok && FX_WANT() && g_fx_tilt && g_cc_on && (int)(g_fx_markt - GetTickCount()) > 0) fx_mark();   /* v1.09 */
     if (g_mm_seen && g_mm_on && (g_mm_frame || g_mm_kontur) && g_menu_a < 0.5f && !g_photo && (mid || !g_mm_mid)) mm_frame();
     if (g_mm_seen && g_mm_on && g_mm_koord && g_menu_a < 0.5f && !g_photo && (mid || !g_mm_mid)) mm_coords();
     if (mid) goto done;   /* v0.96 */
-    if (g_shot > 0) { if (g_shotlabel) shot_label(); }   /* v0.81: screenshot frames: only the settings label, no menu/displays */
+    if (g_shot > 0) { if (g_shotlabel && !g_shot_tl) shot_label(); if (g_es_render) g_es_render(dev, 0, 0, ESR_SKIP); }   /* v0.81: screenshot frames: only the settings label, no menu/displays */
     else {   int hide = HUD_HIDDEN && g_menu_a < 0.5f;   /* v0.48: HUD off -> info bar/graph hidden too (menu stays); v0.79: photo mode too */
         if (g_ftg_on && (!hide || cfg.visible)) ftg_draw(g_s, !cfg.visible && cfg.info ? 15 * g_s : 2 * g_s);
         if (g_stat_on && (!hide || cfg.visible)) stat_draw(g_s, 4 * g_s);   /* v0.68 */
-        if (!hide && g_menu_a < 0.5f) net_draw(g_s);   /* v0.98: NetWing panel (in game only) */
         if (cfg.visible && g_sub == 9 && g_shotlabel) shot_label();   /* v0.86: preview while the SCREENSHOTS menu is open (draggable) */
-        if (cfg.visible) ui(g_s);
+        if (cfg.visible) hud_drags(g_s);   /* v1.02: the menu itself is an EmberSight panel */
         else { if (cfg.info && !hide) info_bar(g_s); fc_hud(g_s); }   /* v0.59 */
+        flush();
+        if (g_es_render) g_es_render(dev, g_bbw, g_bbh, ESR_INSCENE);   /* v1.02: EmberSight panels (all mods) on top, native resolution */
     }
 done:
     flush();
@@ -3404,7 +4351,7 @@ done:
     ((PFN_u)VT(dev)[D_SetPixelShader])(dev, ps);
     ((PFN_u)VT(dev)[D_SetVertexShader])(dev, vs);
     if (vpok) o_SVP(dev, vpo);
-    g_in_overlay = 0;
+    g_in_overlay = 0; if (g_es_pass) g_es_pass(0);
     if (mid) { if (o_SSS && g_ss_vb) o_SSS(dev, 0, g_ss_vb, g_ss_stride); return; }   /* v0.96: DrawPrimitiveUP reset stream 0 */
     if (g_fog_dirty) fog_apply(dev);   /* v0.60 */
     ((PFN_v)VT(dev)[D_EndScene])(dev);
@@ -3480,12 +4427,9 @@ static void poll_keys(void)
         if (ds && !g_kdsh && !g_shot) g_shot = 3;
         g_kdsh = ds;
     }
-    if (d1 && !g_kd1) cfg.visible = !cfg.visible;
-    if (!cfg.visible) g_mousemode = 0;
-    else if (!g_mousemode) { DIMOUSE ms; int vi = g_mouse ? vt_idx(g_mouse) : -1;
-        g_mousemode = 1; g_cx = g_bbw / 2; g_cy = g_bbh / 2; g_accx = g_accy = 0;
-        if (vi >= 0) { ((PFN_v)VT(g_mouse)[7])(g_mouse); g_divt[vi].st(g_mouse, sizeof(ms), &ms); } /* discard delta */
-    }
+    if (d1 && !g_kd1) {   /* v1.03: hub mode: the menu opens in EmberSight (Insert); v1.08: single mode: menu key opens/closes the window */
+        if (g_es_single) g_es_show("dragongfx", -1);
+        else if (!g_es_render) { static int w; if (!w) { w = 1; logw("Menue-Taste: embersight.dll fehlt, kein Menue"); } } }
     g_kd1 = d1; g_kd2 = d2;
 }
 
@@ -3525,10 +4469,11 @@ static HRESULT WINAPI hk_Present(void *dev, const void *a, const void *b, HWND w
     if ((++fc & 63) == 0) window_fix();
     if ((fc & 7) == 0) mouse_catch();
     poll_keys();
-    if (g_mousemode) read_overlay_mouse();
+    es_poll();   /* v1.02: overlay mouse and language from EmberSight */
     fc_tick();   /* v0.59 */
+    ph_tick();   /* v1.06: photo mode time of day / game speed */
     if (g_capturing) { g_capturing = 0; cap_flush(); }
-    if (g_shot > 0 || cfg.visible || cfg.info || g_ftg_on || g_stat_on || g_cc_on || (g_fc && g_fchud > 0 && g_fchelp) || g_fcmsgt > 0 || (cfg.menubars && g_menu_a > 0.5f) || (g_mm_seen && g_mm_on && (g_mm_frame || g_mm_kontur || g_mm_koord))) draw_overlay(dev, 0);
+    if (g_shot > 0 || cfg.visible || cfg.info || g_ftg_on || g_stat_on || g_cc_on || (g_fc && g_fchud > 0 && g_fchelp) || g_fcmsgt > 0 || (cfg.menubars && g_menu_a > 0.5f) || (g_mm_seen && g_mm_on && (g_mm_frame || g_mm_kontur || g_mm_koord)) || g_es_render) draw_overlay(dev, 0);   /* v1.02: every frame with EmberSight */
     g_mm_mid = 0;   /* v0.96 */
     g_mm_seen = 0; g_mm_act = 0;
     if (g_capreq) { g_capreq = 0; g_capturing = 1; g_caplen = 0; capw("FRAME-AUFZEICHNUNG"); { char b[64]; wsprintfA(b, "menu_a=%d (x1000) spiel=%dx%d", (int)(g_menu_a * 1000), g_gw, g_gh); capw(b); } { char b[64]; int i, n = 0; for (i = 0; i < g_nvbs; i++) if (g_vbs[i].vb) n++; wsprintfA(b, "VB-Eintraege %d/%d  rt_bb=%d bbsurf=%08X", n, g_nvbs, g_rt_bb, (DWORD)g_bbsurf); capw(b); } }
@@ -3540,7 +4485,7 @@ static HRESULT WINAPI hk_Present(void *dev, const void *a, const void *b, HWND w
         if (g_scale_on) { a = 0; b = 0; }               /* whole backbuffer into the whole window */
         QueryPerformanceCounter(&t1);
         hr = o_Present(dev, a, b, w, r);
-        if (g_shot > 0 && --g_shot == 0 && hr >= 0) shot_save(dev);   /* v0.81: after the 3rd prepared frame */
+        if (g_shot > 0 && --g_shot == 0) { if (hr >= 0) { if (g_shot_tl) tl_frame(dev); else shot_save(dev); } g_shot_tl = 0; }   /* v0.81: after the 3rd prepared frame; v1.07: time-lapse frame */
         QueryPerformanceCounter(&t2);
         work = tend ? (double)(t0 - tend) * 1000.0 / (double)g_tf : 0; pres = (double)(t2 - t1) * 1000.0 / (double)g_tf;
         {   /* v25: first 30 slow frames individually, then one line per phase; hitches (>= 200 ms) only as frame pause */
@@ -3578,7 +4523,7 @@ static HRESULT WINAPI hk_Reset(void *dev, void *pp)
     if (p && g_fs_force_win) { p[7] = 1; p[11] = 0; p[12] = 0; }   /* v0.70: fullscreen was not possible */
     if (g_scale_on && p && ow && oh) { g_gw = ow; g_gh = oh; g_sx = (float)cfg.res_w / ow; g_sy = (float)cfg.res_h / oh; p[0] = cfg.res_w; p[1] = cfg.res_h;
         if (!p[7]) p[11] = g_fs_rate > 0 ? (DWORD)g_fs_rate : 0; }
-    twins_release_all(); mm_release_all(); mmt_release_all();   /* v0.96 */
+    twins_release_all(); mm_release_all(); mmt_release_all(); fx_release(); g_fx_fail = 0;   /* v0.96, v1.07 */
     hr = o_Reset(dev, pp);
     { char b[80]; int i, n = 0; for (i = 0; i < g_nvbs; i++) if (g_vbs[i].vb) n++; wsprintfA(b, "Reset hr=0x%08X (VB-Eintraege %d)", hr, n); logw(b); }
     if (g_scale_on && p && ow && oh) { p[0] = ow; p[1] = oh; if (!g_fs_force_win) p[11] = orate; }

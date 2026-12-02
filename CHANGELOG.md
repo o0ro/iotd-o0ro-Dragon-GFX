@@ -2,6 +2,72 @@
 
 All notable changes to `dragon_gfx.dll`. Versions up to v45 were counted as v1, v2, …; from v0.45 on the version is shown as v0.XX.
 
+## v1.15 – 2026-12-02
+- COLOR tab: the photo mode effects (color style, glow, color fringe, film grain, frame format) are available in normal play too, with their own values ([Color] Style/Glow/Fringe/Grain/Format, active while color correction is on). Photo mode keeps its own values.
+
+## v1.14 – 2026-12-02
+- Menu window 80 characters wide like the trainer; all 10 tabs in one row (shorter names: GRAFIK, ANZEIGE, BILD, HUD, KAMERA, FARBE, FOTO, SCHATTEN, KARTE, TASTEN). Fixed height is learned again ([Overlay] MenuRows2).
+
+## v1.13 – 2026-12-02
+- Minimap, statistics and screenshot label can be dragged again while the EmberSight hub is open (the hub reports "cursor over a panel" everywhere; now only own panels and the start bar block dragging).
+
+## v1.12 – 2026-12-02
+- Fixed window height: also counts what a page draws below the row cursor (EmberSight sizes the window by the lowest drawn point), so switching tabs no longer changes the height.
+
+## v1.11 – 2026-12-02
+- CONTROLS: the new menu key is shown right after it was set (before, the name only appeared after closing and reopening the menu).
+
+## v1.10 – 2026-12-02
+- Photo panel split into tabs (SCENE, COLOR, TILT-SHIFT, EFFECTS, TIME-LAPSE); fixed height stored as `[Overlay] PhotoRows2`.
+- Tilt-shift presets (MODEL KIT, CITY FROM ABOVE, FOREGROUND, HORIZON, SOFT, EXTREME) and help tooltips on every tilt slider, plus a "tips for good shots" line.
+- New photo mode effects (only while photo mode is on, `[Photo]` in the INI): colour style (black + white, sepia, vivid, faded, cool, golden), glow, colour fringe, animated film grain, frame format bars (2.39:1, 2:1, 1.85:1, 4:3, 1:1, 4:5, 9:16). Glow, colour fringe and style need the copied image (not with MSAA).
+- Turning tilt-shift on in the photo panel also turns colour correction on.
+
+## v1.09 – 2026-12-02
+- Tilt-shift is much stronger: three blur steps with growing radius (each step starts further from the sharp band), so the blur grows smoothly with the distance. While a tilt setting changes, the sharp band is marked for 2 seconds.
+- New MINIATURE LOOK slider (colour correction tab and photo panel, `[Color] Miniature`): with tilt-shift more saturation, more contrast and dark edges, like a model photo. 0 = off.
+- Time-lapse can be saved as MP4: format GIF, MP4 H.264, MP4 H.265 or GIF + MP4. MP4 uses Windows Media Foundation (no extra program), 30 frames/s, 640–2560 px wide or like the game window. If Windows has no H.265 encoder, H.264 is used and a message is shown.
+- DRAGON GFX window and photo panel keep a fixed height (the tallest page seen, stored as `[Overlay] MenuRows`/`PhotoRows`), so they no longer grow and shrink when tabs or rows change.
+
+## v1.08 – 2026-12-02
+- EmberSight single mode (`[Overlay] Mode=0` in `embersight.ini`): the menu key (Insert) opens and closes the DRAGON GFX window again. In hub mode nothing changes.
+
+## v1.07 – 2026-12-02
+- Photo mode saves time of day and day speed when it starts and restores them when it ends (switch RESTORE TIME AFTERWARDS); day speed STOP to x1000 like the trainer, game speed back to 100 % afterwards.
+- Time-lapse in photo mode: presets DAY/NIGHT x100/x200/x500/x1000 (recording time = one full day at that speed, from the measured day speed) and 30 s / 2 min / 10 min; saved as animated GIF (5–30 s at 20 frames/s, 320–960 px wide, own encoder) in `screenshots`, optionally every frame as PNG.
+- Colour correction: soft focus and tilt-shift (focus height, band width, strength), also in the photo mode panel. Not with the game's MSAA anti-aliasing.
+
+## v1.06 – 2026-12-01
+- Game graphics settings are shown alone (EmberSight 1.5 `ESP_SOLO`): no dimming, start bar or other windows, so changes can be judged; HUD stays hidden and the game stays paused. Closing EmberSight closes them too.
+- Photo mode panel (EmberSight): time of day (half-hour steps) and freeze time, colour correction (switch, brightness, contrast, warmth, vignette), game speed (0 % to 500 %). Time and speed only act while photo mode is on; X hides the panel until the next photo mode.
+- Free Cam rests (mouse and keys) while EmberSight is open or a panel has the mouse, so the trainer and other mod windows can be used in Free Cam.
+
+## v1.05 – 2026-12-01
+- With EmberSight 1.4: statistics, screenshot info label and minimap frame stay visible (and draggable) while the EmberSight hub hides the HUD; the MINIMAP tab shows the game HUD so minimap changes can be seen.
+
+## v1.04 – 2026-12-01
+- No longer reads EmberSight state for the HUD: EmberSight hides the HUD itself while it is open.
+
+## v1.03 – 2026-12-01
+- The menu is a window of the EmberSight hub (Insert opens EmberSight, button DRAGON GFX); the own menu key no longer opens it while EmberSight is loaded. The HUD is hidden while EmberSight is open.
+
+## v1.02 – 2026-12-01
+- The menu runs on EmberSight (`embersight.dll`, shared overlay of all mods): EmberSight draws frame, header (DBG, DE/EN, ZOOM), tabs, footer, tooltips and the mouse cursor and owns the overlay mouse; position in `embersight-mod\embersight.ini` [Panels]. Language and zoom are shared with all mods. The game graphics settings are a separate panel (X closes it).
+- The panel interface moved to EmberSight; `DG_Register` stays as a forwarder. `src/dg_overlay.h` replaced by `src/embersight.h`.
+- dragon_gfx calls `ES_Render` from its overlay pass, so all panels are drawn at native resolution on top of the mod's displays (not in screenshot frames).
+- Minimap, statistics and screenshot label are still dragged with the overlay cursor while the menu is open.
+- Without EmberSight (Mod Patcher: EmberSight off) there is no menu; all settings from `dragon_gfx.ini` keep working. `[Overlay] Scale`/`MouseSpeed` no longer affect the menu (EmberSight `[Overlay] Scale`/`MouseSpeed`).
+
+## v1.01 – 2026-12-01
+- Panel interface for other mods (`src/dg_overlay.h`, export `DG_Register`): any mod can show a panel in the overlay; dragon_gfx draws frame, header, drag handle (position in `[Panels]`), close button and rows (lines, buttons, switches, sliders). Size-prefixed structs, so mods and dragon_gfx can be updated independently. The NetWing-only panel code of v0.98/v0.99 is gone (NetWing 0.11 uses the interface).
+- Menu in the ROAR trainer's design: wider panel, header with DBG / DE / ZOOM - + , tabs (two rows) instead of fold-out submenus, ON/OFF rows as switches, footer with key hint. Debug page via DBG.
+
+## v1.00 – 2026-12-01
+- Fix: on some PCs the minimap had no texture. If copying the map images into the mod's own textures (v0.96) fails on that graphics card, the empty copy was drawn. The copy is now only used after it has worked once; on any error the mod falls back to the game's original texture and writes the reason to the log ("Minimap-Kopie: … fehlgeschlagen").
+
+## v0.99 – 2026-12-01
+- NetWing panel in the trainer's style (header NETWING + version). With netwing.dll 0.10+: its menu key (Insert) enables the overlay mouse, the header drags the panel (position stored in netwing.ini), buttons LOG and X.
+
 ## v0.98 – 2026-12-01
 - NetWing panel: when netwing.dll (multiplayer mod) is loaded, its overlay text (role, ping, event log) is drawn at the top centre during play. No effect without netwing.dll.
 

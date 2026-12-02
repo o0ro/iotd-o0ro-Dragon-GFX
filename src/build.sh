@@ -14,6 +14,6 @@ llvm-dlltool -m i386 -k -d out/advapi32.def -l out/advapi32.lib
 clang --target=i686-pc-windows-msvc -O2 -ffreestanding -fno-stack-protector -mno-stack-arg-probe -msse2 \
       -Wall -Wno-unused-parameter -c dragon_gfx.c -o out/dragon_gfx.obj
 lld-link /dll /entry:DllMain /nodefaultlib /subsystem:windows /machine:x86 /safeseh:no /dynamicbase /nxcompat \
-      /export:Direct3DCreate8=_Direct3DCreate8@4 out/dragon_gfx.obj out/kernel32.lib out/user32.lib out/winmm.lib out/advapi32.lib \
+      /export:Direct3DCreate8=_Direct3DCreate8@4 /export:DG_Register=_DG_Register@4 out/dragon_gfx.obj out/kernel32.lib out/user32.lib out/winmm.lib out/advapi32.lib \
       /out:out/dragon_gfx.dll /map:out/dragon_gfx.map
 echo OK
