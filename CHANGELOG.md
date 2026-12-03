@@ -2,6 +2,15 @@
 
 All notable changes to `dragon_gfx.dll`. Versions up to v45 were counted as v1, v2, …; from v0.45 on the version is shown as v0.XX.
 
+## v1.25 – 2026-12-03
+- New export `DG_HudHidden()`: other mods can ask whether the game HUD is hidden (HUD key, photo mode). ScaleUp v0.10 uses it to hide its buff and bounty display.
+
+## v1.24 – 2026-12-03
+- Time-lapse tab is clearer: four numbered sections (1. RECORDING, 2. TIME OF DAY, 3. GAME, 4. FILE) with tooltips. The calculator now includes the video length: how many times faster the video runs, the game time from-to shown in the video, and how many video seconds one game hour lasts.
+
+## v1.23 – 2026-12-03
+- Screenshot with menus (for docs/GitHub): DEBUG page button "SCREENSHOT WITH MENU" (taken after 3 s, so you can open another tab or window first), or instantly with Shift + screenshot key. Menus, displays and the photo panel stay visible.
+
 ## v1.22 – 2026-12-02
 - Time-lapse tab: three clear sliders instead of presets - RECORDING TIME (10 s to 10 min), START TIME (current or 00:00–23:30) and DAY/NIGHT speed (STOP, NORMAL, or one day in 24 min down to 15 s); shows how many game hours end up in the video. The clip slider is now called VIDEO LENGTH.
 

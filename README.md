@@ -268,6 +268,7 @@ Soft focus, tilt-shift, glow, color fringe and color style need the copied image
 | Screenshot key | Default **F9**. Saves the game image as PNG to `dragon_gfx-mod/screenshots`; the mod menu and displays are hidden |
 | Settings in image | Writes the main graphics settings and HUD size into the image (off / small / large) – as in the screenshots on this page |
 | Label position | While the menu is open the label is shown and can be dragged with the mouse; click = back to the bottom left |
+| Screenshot with menu | For guides: **Shift + screenshot key** takes the image with menus, displays and the photo panel visible; the button SCREENSHOT WITH MENU on the debug page takes it after 3 s (time to open another tab or window) |
 
 <p align="center"><img src="screenshots/iotd_gfx_menu_screenshots.png" alt="PHOTO tab with label preview" width="700"></p>
 
@@ -292,6 +293,7 @@ While photo mode is on (**F8**), a separate panel with five tabs is shown. Time 
 Records the scene in photo mode and saves it to `dragon_gfx-mod/screenshots`:
 - Three sliders: **RECORDING TIME** (10 s – 10 min), **START TIME** (current or 00:00 – 23:30) and **DAY/NIGHT** speed (STOP, NORMAL, or one day in 24 min down to 15 s). The tab shows how many game hours end up in the video; **VIDEO LENGTH** sets the length of the clip.
 - Frames are taken before menus and displays are drawn, so nothing blinks (with MSAA: screenshot frames).
+- The tab is split into four numbered sections (1. RECORDING, 2. TIME OF DAY, 3. GAME, 4. FILE) with tooltips. A calculator shows how many times faster the video runs, which game time (from – to) it shows and how many video seconds one game hour lasts.
 - Format **GIF** (own encoder, 5–30 s at 20 frames/s, 320–960 px wide), **MP4 H.264**, **MP4 H.265** or GIF + MP4. MP4 uses Windows Media Foundation (no extra program), 30 frames/s, 640–2560 px wide or like the game window. Without an H.265 encoder H.264 is used.
 - Optionally every frame as PNG.
 
@@ -354,7 +356,7 @@ The real `d3d8.dll` comes from the Windows system folder, or from `dragon_gfx-mo
 
 ## For mod authors: panel interface
 
-The panel interface (v1.01) moved to **EmberSight** in v1.02: other mods register their panels there (`ES_Register`, header `src/embersight.h`, documented in the [o0ro Modpatcher](https://github.com/o0ro/iotd-o0ro-Modpatcher#for-mod-authors) repository). `DG_Register` of dragon_gfx still exists and forwards to EmberSight. dragon_gfx calls `ES_Render` from its overlay pass, so all panels are drawn at native resolution on top of the mod's displays and never appear in screenshots.
+The panel interface (v1.01) moved to **EmberSight** in v1.02: other mods register their panels there (`ES_Register`, header `src/embersight.h`, documented in the [o0ro Modpatcher](https://github.com/o0ro/iotd-o0ro-Modpatcher#for-mod-authors) repository). `DG_Register` of dragon_gfx still exists and forwards to EmberSight. Since v1.25 the export `DG_HudHidden()` tells other mods whether the game HUD is hidden (HUD key, photo mode) – ScaleUp uses it to hide its displays. dragon_gfx calls `ES_Render` from its overlay pass, so all panels are drawn at native resolution on top of the mod's displays and never appear in screenshots.
 
 ## Build
 

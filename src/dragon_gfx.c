@@ -89,7 +89,7 @@ static void scat(char *d, const char *s) { scpy(d + slen(d), s); }
 /* --- Paths, log, INI --------------------------------------------------- */
 #define MODDIR "dragon_gfx-mod\\"   /* v45: mod folder in the game directory (formerly grafikmod) */
 static int g_nosave;   /* v0.97: mod folder / INI not writable */
-#define GFX_VNUM "1.22"   /* shown as v0.XX */
+#define GFX_VNUM "1.25"   /* shown as v0.XX */
 #define GFX_VER "v" GFX_VNUM
 static HMODULE g_self;
 static char g_dir[260], g_ini[300], g_log[300];
@@ -110,6 +110,7 @@ static int g_es_hub;   /* v1.06: EmberSight hub open (Free Cam input rests) */
 #define HUD_HIDDEN (g_hudoff || g_photo)
 /* v0.81: screenshot (g_shot counts down the frames until the capture, label: 0 off, 1 small, 2 large) */
 static int g_shot, g_shotkey = 0x78 /*F9*/, g_kdsh, g_shotlabel = 1; static char g_shkeyname[24];
+static int g_shot_menu; static DWORD g_shot_mt;   /* v1.23: screenshot with menus and displays (debug button after 3 s / Shift + screenshot key) */
 static int g_shot_tl;   /* v1.07: the running screenshot frame is a time-lapse frame */
 static const char *g_fcmsg; static int g_fcmsgt, g_fx_fail;   /* v1.07: forward (Free Cam messages, effect not possible) */
 #ifndef INVALID_HANDLE_VALUE
@@ -2921,6 +2922,14 @@ static void ui(int s)
         ROWTIP(y, bh, "SPEICHERT DIE MINIMAP-TEXTUREN EINMAL ALS MINIMAP_TEX0/1.TGA.",
                       "SAVES THE MINIMAP TEXTURES ONCE AS MINIMAP_TEX0/1.TGA.");
         y += lh + 4 * s;
+        if (g_shot_mt) { int left = (int)(g_shot_mt - GetTickCount()); wsprintfA(l, TR("SCREENSHOT IN %d S ... (KLICK = ABBRUCH)", "SCREENSHOT IN %d S ... (CLICK = CANCEL)"), left > 0 ? left / 1000 + 1 : 0); }
+        else scpy(l, TR("SCREENSHOT MIT MENUE (IN 3 S)", "SCREENSHOT WITH MENU (IN 3 S)"));   /* v1.23 */
+        if (button(ix, y, iw, bh, l, s)) g_shot_mt = g_shot_mt ? 0 : GetTickCount() + 3000;
+        ROWTIP(y, bh, "SCREENSHOT MIT ALLEN MENUES UND ANZEIGEN (FUER DOKU/GITHUB). NACH DEM KLICK HAST DU 3 SEKUNDEN, UM DEN GEWUENSCHTEN REITER ODER EIN ANDERES FENSTER ZU OEFFNEN. "
+                      "SOFORT: UMSCHALT + SCREENSHOT-TASTE. BILD IN DRAGON_GFX-MOD/SCREENSHOTS.",
+                      "SCREENSHOT WITH ALL MENUS AND DISPLAYS (FOR DOCS/GITHUB). AFTER THE CLICK YOU HAVE 3 SECONDS TO OPEN THE WANTED TAB OR ANOTHER WINDOW. "
+                      "INSTANT: SHIFT + SCREENSHOT KEY. IMAGE IN DRAGON_GFX-MOD/SCREENSHOTS.");
+        y += lh + 4 * s;
         if (g_dbg_frame) { text(ix, y, g_capn ? TR("ENDE: FRAME GESPEICHERT", "END: FRAME SAVED") : TR("ENDE: FRAME AUFZEICHNEN", "END: CAPTURE FRAME"), 0xFF909090); y += lh + 2 * s; }
         text(ix, y, TR("DATEIEN IN DRAGON_GFX-MOD", "FILES IN DRAGON_GFX-MOD"), 0xFF909090);
         y += lh + 4 * s;
@@ -3106,6 +3115,8 @@ __declspec(dllexport) int __stdcall DG_Register(const ES_PANEL *p)
     if (!r) { logw("DG_Register: embersight.dll fehlt - Panel wird nicht angezeigt"); return 0; }
     return r(p);
 }
+/* v1.25: other mods (ScaleUp buff/bounty display) ask whether the game HUD is hidden (HUD key, photo mode) */
+__declspec(dllexport) int __stdcall DG_HudHidden(void) { return HUD_HIDDEN ? 1 : 0; }
 static void es_init(void)
 {
     HMODULE m;
@@ -3310,8 +3321,8 @@ static int __stdcall gfx_photo_panel(ES_UI *u, void *user)
 {
     static const short sp[] = { 0, -1, 10, 25, 50, 75, 100, 150, 200, 300, 500 };
     enum { NSP = (int)(sizeof(sp) / sizeof(sp[0])) };
-    char l[96]; BYTE *w; int i, k, d, y0;
-    if (!g_photo || g_ph_hide || g_shot > 0) return 0;
+    char l[96]; BYTE *w; int i, k, y0;
+    if (!g_photo || g_ph_hide || (g_shot > 0 && !g_shot_menu)) return 0;
     if (u->close) { g_ph_hide = 1; return 0; }
     es_lang(u->en);
     scpy(g_ph_title, TR("FOTOMODUS", "PHOTO MODE"));
@@ -3447,38 +3458,61 @@ static int __stdcall gfx_photo_panel(ES_UI *u, void *user)
         g_ph_save = 0;
     }
   if (g_ph_tab == 4) {
-    u->section(u, TR("ZEITRAFFER", "TIME-LAPSE"));
     if (!g_tl_on) {
-        /* v1.22: three sliders: recording time, start time, day/night speed */
-        d = tl_rec[g_tl_pre];
-        if (d < 60) wsprintfA(l, TR("AUFNAHMEDAUER: %d S", "RECORDING TIME: %d S"), d); else wsprintfA(l, TR("AUFNAHMEDAUER: %d MIN", "RECORDING TIME: %d MIN"), d / 60);
+        /* v1.24: grouped into numbered sections; the calculator now includes the video length */
+        int rec = tl_rec[g_tl_pre], clip = tl_clip[g_tl_ci], f10; BYTE *w = ph_app(0xA8, 0x68);
+        u->section(u, TR("1. AUFNAHME", "1. RECORDING"));
+        if (rec < 60) wsprintfA(l, TR("AUFNAHMEDAUER: %d S ECHTZEIT", "RECORDING TIME: %d S REAL TIME"), rec);
+        else wsprintfA(l, TR("AUFNAHMEDAUER: %d MIN ECHTZEIT", "RECORDING TIME: %d MIN REAL TIME"), rec / 60);
         y0 = u->y; g_tl_pre = u->slider(u, l, g_tl_pre, NTLR);
-        PHHELP("WIE LANGE ECHT AUFGENOMMEN WIRD. DAS VIDEO WIRD DANN AUF DIE VIDEOLAENGE (UNTEN) ZUSAMMENGERAFFT.", "HOW LONG IS RECORDED IN REAL TIME. THE VIDEO IS THEN COMPRESSED TO THE VIDEO LENGTH (BELOW).")
+        PHHELP("WIE LANGE DU ECHT AUFNIMMST. SO LANGE LAEUFT DIE AUFNAHME, DANACH WIRD GESPEICHERT.", "HOW LONG YOU RECORD IN REAL TIME. AFTER THAT IT IS SAVED.")
+        wsprintfA(l, TR("VIDEOLAENGE: %d S (%d BILDER)", "VIDEO LENGTH: %d S (%d FRAMES)"), clip, clip * TL_FPS);
+        y0 = u->y; g_tl_ci = u->slider(u, l, g_tl_ci, (int)(sizeof(tl_clip) / sizeof(tl_clip[0])));
+        PHHELP("WIE LANG DAS FERTIGE VIDEO IST. DIE AUFNAHME WIRD AUF DIESE LAENGE GERAFFT.", "HOW LONG THE FINISHED VIDEO IS. THE RECORDING IS SQUEEZED INTO THIS LENGTH.")
+        rec = tl_rec[g_tl_pre]; clip = tl_clip[g_tl_ci]; f10 = rec * 10 / clip;
+        if (f10 >= 10) wsprintfA(l, TR("= %d.%d-FACH SCHNELLER ALS ECHT", "= %d.%dX FASTER THAN REAL"), f10 / 10, f10 % 10);
+        else scpy(l, TR("= ZEITLUPE (VIDEO LAENGER)", "= SLOW MOTION (VIDEO LONGER)"));
+        u->line(u, l, 0xFF90C0FF);
+
+        u->section(u, TR("2. TAGESZEIT", "2. TIME OF DAY"));
         if (!g_tl_st) scpy(l, TR("STARTZEIT: AKTUELLE UHRZEIT", "START TIME: CURRENT TIME")); else wsprintfA(l, TR("STARTZEIT: %02d:%02d UHR", "START TIME: %02d:%02d"), (g_tl_st - 1) / 2, (g_tl_st - 1) % 2 * 30);
         y0 = u->y; g_tl_st = u->slider(u, l, g_tl_st, 49);
         PHHELP("UHRZEIT IM SPIEL, BEI DER DIE AUFNAHME BEGINNT. GANZ LINKS = SO WIE GERADE.", "GAME TIME AT WHICH THE RECORDING STARTS. FAR LEFT = AS IT IS NOW.")
         k = tl_dayd[g_tl_dd];
-        if (!k) scpy(l, TR("TAG/NACHT: STOP (EINGEFROREN)", "DAY/NIGHT: STOP (FROZEN)"));
+        if (!k) scpy(l, TR("TAG/NACHT: STOP (LICHT BLEIBT)", "DAY/NIGHT: STOP (LIGHT STAYS)"));
         else if (k < 0) scpy(l, TR("TAG/NACHT: NORMAL (WIE IM SPIEL)", "DAY/NIGHT: NORMAL (AS IN GAME)"));
-        else if (k < 60) wsprintfA(l, TR("TAG/NACHT: 1 TAG IN %d S", "DAY/NIGHT: 1 DAY IN %d S"), k);
-        else wsprintfA(l, TR("TAG/NACHT: 1 TAG IN %d MIN", "DAY/NIGHT: 1 DAY IN %d MIN"), k / 60);
+        else if (k < 60) wsprintfA(l, TR("TAG/NACHT: 1 SPIELTAG IN %d S", "DAY/NIGHT: 1 GAME DAY IN %d S"), k);
+        else wsprintfA(l, TR("TAG/NACHT: 1 SPIELTAG IN %d MIN", "DAY/NIGHT: 1 GAME DAY IN %d MIN"), k / 60);
         y0 = u->y; g_tl_dd = u->slider(u, l, g_tl_dd, NTLD);
-        PHHELP("WIE SCHNELL DIE TAGESZEIT WAEHREND DER AUFNAHME LAEUFT. STOP = LICHT BLEIBT GLEICH, NORMAL = WIE IM SPIEL, SONST WIE LANGE EIN GANZER TAG IN ECHTZEIT DAUERT.",
-               "HOW FAST THE TIME OF DAY RUNS DURING THE RECORDING. STOP = LIGHT STAYS, NORMAL = AS IN GAME, ELSE HOW LONG A WHOLE DAY TAKES IN REAL TIME.")
-        if (k > 0) { int mins = (int)((double)tl_rec[g_tl_pre] * 1440.0 / k);   /* game minutes covered */
-            if (mins >= 1440) wsprintfA(l, TR("= %d.%d TAGE IM VIDEO", "= %d.%d DAYS IN THE VIDEO"), mins / 1440, mins % 1440 * 10 / 1440);
-            else wsprintfA(l, TR("= %d:%02d STUNDEN IM VIDEO", "= %d:%02d HOURS IN THE VIDEO"), mins / 60, mins % 60);
-            u->line(u, l, 0xFF909090); }
+        PHHELP("WIE SCHNELL DIE UHR WAEHREND DER AUFNAHME LAEUFT: WIE LANGE EIN GANZER SPIELTAG IN ECHTZEIT DAUERT. STOP = LICHT BLEIBT GLEICH, NORMAL = WIE IM SPIEL.",
+               "HOW FAST THE CLOCK RUNS WHILE RECORDING: HOW LONG A WHOLE GAME DAY TAKES IN REAL TIME. STOP = LIGHT STAYS, NORMAL = AS IN GAME.")
+        k = tl_dayd[g_tl_dd];
+        if (k > 0) {
+            int mins = (int)((double)rec * 1440.0 / k), s0 = -1;   /* game minutes covered by the whole recording */
+            if (g_tl_st) s0 = (g_tl_st - 1) * 30; else if (w) s0 = (int)(PDBL(w, 0x58) / 60.0) % 1440;
+            if (mins >= 1440) wsprintfA(l, TR("IM VIDEO: %d.%d SPIELTAGE", "IN THE VIDEO: %d.%d GAME DAYS"), mins / 1440, mins % 1440 * 10 / 1440);
+            else if (s0 >= 0) { int e = (s0 + mins) % 1440;
+                wsprintfA(l, TR("IM VIDEO: %02d:%02d BIS %02d:%02d UHR", "IN THE VIDEO: %02d:%02d TO %02d:%02d"), s0 / 60, s0 % 60, e / 60, e % 60); }
+            else wsprintfA(l, TR("IM VIDEO: %d:%02d SPIELSTUNDEN", "IN THE VIDEO: %d:%02d GAME HOURS"), mins / 60, mins % 60);
+            u->line(u, l, 0xFF90C0FF);
+            if (mins > 0) { f10 = clip * 600 / mins;   /* video seconds per game hour, x10 */
+                wsprintfA(l, TR("= 1 SPIELSTUNDE = %d.%d S VIDEO", "= 1 GAME HOUR = %d.%d S OF VIDEO"), f10 / 10, f10 % 10);
+                u->line(u, l, 0xFF909090); }
+        } else u->line(u, k ? TR("UHR LAEUFT NORMAL (KAUM SICHTBAR)", "CLOCK AS IN GAME (BARELY VISIBLE)") : TR("UHR STEHT, LICHT BLEIBT GLEICH", "CLOCK STOPPED, LIGHT STAYS"), 0xFF909090);
+
+        u->section(u, TR("3. SPIEL", "3. GAME"));
         for (k = 0, i = 0; i < NSP; i++) if (sp[i] == g_ph_gsp) k = i;   /* v1.18: game speed here too (same value as SCENE) */
         if (g_ph_gsp < 0) scpy(l, TR("SPIELTEMPO: 0 % (STOP)", "GAME SPEED: 0 % (FROZEN)"));
         else if (g_ph_gsp) wsprintfA(l, TR("SPIELTEMPO: %d %%", "GAME SPEED: %d %%"), g_ph_gsp);
         else scpy(l, TR("SPIELTEMPO: WIE IM SPIEL", "GAME SPEED: AS IN GAME"));
-        i = u->slider(u, l, k, NSP);
+        y0 = u->y; i = u->slider(u, l, k, NSP);
         if (i != k) g_ph_gsp = sp[i];
+        PHHELP("WIE SCHNELL SICH FIGUREN, WASSER UND WOLKEN BEWEGEN. HAT MIT DER UHRZEIT NICHTS ZU TUN. GILT AUCH IM REITER SZENE.",
+               "HOW FAST CHARACTERS, WATER AND CLOUDS MOVE. NOT RELATED TO THE CLOCK. SAME AS IN THE SCENE TAB.")
+
+        u->section(u, TR("4. DATEI", "4. FILE"));
         wsprintfA(l, TR("FORMAT: %s", "FORMAT: %s"), tl_fmt[g_tl_fi].name);   /* v1.09 */
         g_tl_fi = u->slider(u, l, g_tl_fi, NTLF);
-        wsprintfA(l, TR("VIDEOLAENGE: %d S (%d BILDER)", "VIDEO LENGTH: %d S (%d FRAMES)"), tl_clip[g_tl_ci], tl_clip[g_tl_ci] * TL_FPS);
-        g_tl_ci = u->slider(u, l, g_tl_ci, (int)(sizeof(tl_clip) / sizeof(tl_clip[0])));
         if (tl_fmt[g_tl_fi].f & 2) {
             if (tl_vwid[g_tl_vi]) wsprintfA(l, TR("MP4-BREITE: %d PIXEL", "MP4 WIDTH: %d PIXELS"), tl_vwid[g_tl_vi]);
             else scpy(l, TR("MP4-BREITE: WIE SPIELFENSTER", "MP4 WIDTH: LIKE GAME WINDOW"));
@@ -3491,6 +3525,7 @@ static int __stdcall gfx_photo_panel(ES_UI *u, void *user)
         g_tl_png = u->toggle(u, TR("AUCH PNG-EINZELBILDER (GROSS)", "ALSO PNG FRAMES (LARGE)"), g_tl_png);
         if (u->button(u, TR("ZEITRAFFER STARTEN", "START TIME-LAPSE"))) tl_start();
     } else {
+        u->section(u, TR("ZEITRAFFER", "TIME-LAPSE"));
         DWORD el = GetTickCount() - g_tl_t0; int rest = el < g_tl_ms ? (int)(g_tl_ms - el) / 1000 : 0;
         if (rest < 0) wsprintfA(l, TR("AUFNAHME %d/%d", "RECORDING %d/%d"), g_tl_n, g_tl_total);
         else wsprintfA(l, TR("AUFNAHME %d/%d - NOCH %d:%02d", "RECORDING %d/%d - %d:%02d LEFT"), g_tl_n, g_tl_total, rest / 60, rest % 60);
@@ -4445,7 +4480,7 @@ static void draw_overlay(void *dev, int mid)   /* mid = 1: only the minimap part
     if (g_mm_seen && g_mm_on && (g_mm_frame || g_mm_kontur) && g_menu_a < 0.5f && !g_photo && (mid || !g_mm_mid)) mm_frame();
     if (g_mm_seen && g_mm_on && g_mm_koord && g_menu_a < 0.5f && !g_photo && (mid || !g_mm_mid)) mm_coords();
     if (mid) goto done;   /* v0.96 */
-    if (g_shot > 0) { if (g_shotlabel && !g_shot_tl) shot_label(); if (g_es_render) g_es_render(dev, 0, 0, ESR_SKIP); }   /* v0.81: screenshot frames: only the settings label, no menu/displays */
+    if (g_shot > 0 && !g_shot_menu) { if (g_shotlabel && !g_shot_tl) shot_label(); if (g_es_render) g_es_render(dev, 0, 0, ESR_SKIP); }   /* v0.81: screenshot frames: only the settings label, no menu/displays */
     else {   int hide = HUD_HIDDEN && g_menu_a < 0.5f;   /* v0.48: HUD off -> info bar/graph hidden too (menu stays); v0.79: photo mode too */
         if (g_ftg_on && (!hide || cfg.visible)) ftg_draw(g_s, !cfg.visible && cfg.info ? 15 * g_s : 2 * g_s);
         if (g_stat_on && (!hide || cfg.visible)) stat_draw(g_s, 4 * g_s);   /* v0.68 */
@@ -4539,7 +4574,8 @@ static void poll_keys(void)
     }
     {   /* v0.81: screenshot */
         int ds = g_shotkey && (GetAsyncKeyState(g_shotkey) & 0x8000) != 0;
-        if (ds && !g_kdsh && !g_shot) g_shot = 3;
+        if (ds && !g_kdsh && !g_shot) { g_shot = 3; g_shot_menu = (GetAsyncKeyState(0x10) & 0x8000) != 0; }   /* v1.23: Shift = with menus */
+        if (g_shot_mt && (int)(GetTickCount() - g_shot_mt) >= 0 && !g_shot) { g_shot_mt = 0; g_shot = 3; g_shot_menu = 1; }
         g_kdsh = ds;
     }
     if (d1 && !g_kd1) {   /* v1.03: hub mode: the menu opens in EmberSight (Insert); v1.08: single mode: menu key opens/closes the window */
@@ -4600,7 +4636,7 @@ static HRESULT WINAPI hk_Present(void *dev, const void *a, const void *b, HWND w
         if (g_scale_on) { a = 0; b = 0; }               /* whole backbuffer into the whole window */
         QueryPerformanceCounter(&t1);
         hr = o_Present(dev, a, b, w, r);
-        if (g_shot > 0 && --g_shot == 0) { if (hr >= 0) { if (g_shot_tl) tl_frame(dev, 0); else shot_save(dev); } g_shot_tl = 0; }   /* v0.81: after the 3rd prepared frame; v1.07: time-lapse frame */
+        if (g_shot > 0 && --g_shot == 0) { if (hr >= 0) { if (g_shot_tl) tl_frame(dev, 0); else shot_save(dev); } g_shot_tl = 0; g_shot_menu = 0; }   /* v0.81: after the 3rd prepared frame; v1.07: time-lapse frame */
         QueryPerformanceCounter(&t2);
         work = tend ? (double)(t0 - tend) * 1000.0 / (double)g_tf : 0; pres = (double)(t2 - t1) * 1000.0 / (double)g_tf;
         {   /* v25: first 30 slow frames individually, then one line per phase; hitches (>= 200 ms) only as frame pause */
