@@ -70,6 +70,10 @@ The game's own graphics options, with more values than the game offers. Most of 
 
 <p align="center"><img src="screenshots/iotd_gfx_menu_graphics.png" alt="Game graphics settings" width="420"></p>
 
+Anisotropic filter OFF / 2x / 4x / 8x / 16x (ground textures 3), same view:
+
+![Anisotropic filter comparison](screenshots/iotd_gfx_anisotropy_off-2-4-8-16.jpg)
+
 **Faster drawing** (on by default, the picture stays the same): the game draws the ground and the creatures with thousands of single draw calls per frame. The mod combines parts with the same texture into one call (`[Graphics] TerrainBatch`, `FigureBatch` in `dragon_gfx.ini`; `0` = the way of the game). Minimap markers share one buffer instead of asking the driver for a new one each time.
 
 ##### Default vs. maximum
