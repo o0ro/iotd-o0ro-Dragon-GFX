@@ -89,7 +89,7 @@ static void scat(char *d, const char *s) { scpy(d + slen(d), s); }
 /* --- Paths, log, INI --------------------------------------------------- */
 #define MODDIR "dragon_gfx-mod\\"   /* v45: mod folder in the game directory (formerly grafikmod) */
 static int g_nosave;   /* v0.97: mod folder / INI not writable */
-#define GFX_VNUM "1.25"   /* shown as v0.XX */
+#define GFX_VNUM "1.35"   /* shown as v0.XX */
 #define GFX_VER "v" GFX_VNUM
 static HMODULE g_self;
 static char g_dir[260], g_ini[300], g_log[300];
@@ -98,12 +98,17 @@ static int g_dbg_log, g_dbg_frame, g_dbg_prof, g_dbg_auto, g_dbg_start, g_dbg_te
 /* v0.48: frame time graph (ring buffer of frame times in ms) and HUD key */
 #define FTG_N 240
 static int g_fog_off, g_fog_sbrec, g_fog_dirty; static DWORD g_fog_req;   /* v0.60: fog off (D3DRS_FOGENABLE 28), g_fog_req = value requested by the game */
+static int g_af, g_af_max, g_af_dirty; static DWORD g_af_req[8];   /* v1.27: anisotropic filtering: step 0..4 (off, 2x..16x), device maximum (0 = not supported), re-apply, MINFILTER requested by the game */
+static int g_af_cur = -1;   /* v1.29: MAXANISOTROPY currently set on stage 0 (-1 = unknown) */
+static int g_lb = 1;   /* v1.29: ground fans merged into triangle lists */
+static int g_tq, g_tq_ok, g_tq_max;   /* v1.28: terrain texture detail 0 = game, 1..3 = tile radius 2..4; g_tq_ok = hooks active; g_tq_max = most terrain tiles in one frame */
 static int g_ftg_on, g_ftg_i, g_hudoff, g_hudkey = 0x91, g_kdh; static float g_ftg[FTG_N]; static char g_hudkeyname[24];
 /* v0.59: Free Cam (taken over from trainer v0.54) */
 static int g_fc, g_fckey = 0x22, g_kdfc, g_fchelp = 1, g_tgtoff = 1, g_land_on = 1, g_stat_on, g_stat_x = -1, g_stat_y = -1, g_stat_box[4], g_sub;   /* v0.69: statistics position (-1 = top left), submenu */
 static char g_fckeyname[24]; static void fc_set(int on); static int g_fcslot = 1; static int fc_slot_read(int slot, int v[5]); static void fc_slot_save(int slot); static void fc_slot_load(int slot);   /* v0.82 */
 /* v0.79: photo mode (free cam frozen, clean image) and colour correction (slider index 0..10, 5 = neutral) */
 static int g_photo, g_photokey = 0x24 /*Home*/, g_kdph, g_cc_on, g_cc_b = 5, g_cc_c = 5, g_cc_w = 5, g_cc_v; static char g_phkeyname[24];
+static int g_guard = 1, g_netlock;   /* v1.26: [Network] Guard; network game: 1 host, 2 client = clock and game speed locked (net_tick) */
 static int g_es_seen;   /* v1.03: EmberSight menu window drawn last frame (v1.04: EmberSight hides the HUD itself) */
 static void (__stdcall *g_es_pass)(int); static void (__stdcall *g_es_keep)(void);   /* v1.05: EmberSight 0.05 - own displays never hidden, game HUD shown on the minimap tab */
 static int g_es_hub;   /* v1.06: EmberSight hub open (Free Cam input rests) */
@@ -165,6 +170,12 @@ static float g_sx = 1, g_sy = 1;  /* real / logical */
 /* Menu stage: in menus the whole image (3D without Hor+, 2D, viewport) is squeezed horizontally into the
    centered 4:3 area -> 2D text/cursor and 3D menu line up. x_log' = x*g_st_c + g_st_o */
 static float g_st_c = 1, g_st_o = 0; static int g_st_key;
+static int g_auto; static void ft_first(void);   /* v1.31 */
+/* v1.34: figure batching (fb_*), g_qs = vertex format/stream of the device must be asked again */
+static int fb_on = 1, g_fb_test, fb_n, g_qs = 1; static void fb_flush(void *d); static void fb_sync(void *d); static void fb_lock(void *buf, DWORD fl);
+static void fb_unknown(void); static int fb_add(void *d, DWORD pt, UINT mi, UINT nv, UINT si, UINT pc); static HRESULT WINAPI hk_VBLock(void *vb, UINT off, UINT len, BYTE **pp, DWORD fl);
+static DWORD fb_rs[256]; static BYTE fb_rsk[256]; static void *fb_tex[8]; static BYTE fb_texk[8]; static int fb_ibk;
+static int fb_rs_same(DWORD st, DWORD v); static int fb_tex_same(DWORD st, void *t);
 static DWORD g_st_draw, g_st_prim, g_st_lock, g_st_lockb, g_st_copyb, g_st_tex;   /* frame statistics */
 static DWORD g_st_bbl, g_st_sl_n, g_st_sl_us, g_st_sl_ra, g_st_sl_max, g_st_w_n, g_st_w_us, g_st_w_ra, g_st_w_max;
 
@@ -301,6 +312,7 @@ static void init_paths(void)
     g_fckey     = GetPrivateProfileIntA("Overlay", "FreeCamKey", 0x22 /*Page Down*/, g_ini);   /* v0.59 */
     g_photokey  = GetPrivateProfileIntA("Overlay", "PhotoKey", 0x77 /*F8*/, g_ini);   /* v0.79, v0.80: default F8 */
     g_shotkey   = GetPrivateProfileIntA("Overlay", "ShotKey", 0x78 /*F9*/, g_ini);    /* v0.81 */
+    g_guard     = GetPrivateProfileIntA("Network", "Guard", 1, g_ini) ? 1 : 0;   /* v1.26 */
     g_shotlabel = GetPrivateProfileIntA("Overlay", "ShotLabel", 1, g_ini); if (g_shotlabel < 0 || g_shotlabel > 2) g_shotlabel = 1;
     g_shl_x = (int)GetPrivateProfileIntA("Overlay", "ShotLabelX", -1, g_ini); g_shl_y = (int)GetPrivateProfileIntA("Overlay", "ShotLabelY", -1, g_ini);   /* v0.86 */
     {   int v; g_cc_on = GetPrivateProfileIntA("Color", "Enabled", 0, g_ini) ? 1 : 0;
@@ -327,6 +339,10 @@ static void init_paths(void)
     g_land_on   = GetPrivateProfileIntA("Graphics", "FullTerrain", 1, g_ini) ? 1 : 0;   /* v0.64 */
     g_fchelp    = GetPrivateProfileIntA("Overlay", "FreeCamHint", 1, g_ini) ? 1 : 0;   /* v0.62 */
     g_fog_off   = GetPrivateProfileIntA("Graphics", "FogOff", 0, g_ini) ? 1 : 0;   /* v0.60 */
+    { int v = GetPrivateProfileIntA("Graphics", "Anisotropy", 0, g_ini); for (g_af = 0; g_af < 4 && (2 << g_af) <= v; g_af++) ; }   /* v1.27: 0/2/4/8/16 */
+    fb_on = GetPrivateProfileIntA("Graphics", "FigureBatch", 1, g_ini) != 0; g_fb_test = GetPrivateProfileIntA("Debug", "FigureTest", 0, g_ini) != 0;   /* v1.34 */
+    g_lb = GetPrivateProfileIntA("Graphics", "TerrainBatch", 1, g_ini) != 0;   /* v1.29 */
+    g_tq = GetPrivateProfileIntA("Graphics", "TerrainDetail", 0, g_ini); if (g_tq < 0 || g_tq > 3) g_tq = 0;   /* v1.28 */
     cfg.visible  = GetPrivateProfileIntA("Overlay", "ShowAtStart", 0, g_ini);   /* overlay hidden at startup */
     cfg.info     = GetPrivateProfileIntA("Overlay", "InfoBar", 1, g_ini);
     cfg.mcatch   = GetPrivateProfileIntA("Graphics", "CaptureMouse", 1, g_ini);
@@ -508,6 +524,123 @@ static void install_land_patch(void)
     p[0] = 0xD8; p[1] = 0x0D; *(DWORD *)(p + 2) = (DWORD)&g_land_k;      /* fmul dword ptr [g_land_k] */
     VirtualProtect(p, 6, op, &op);
     g_land_ok = 1; logw("Gelaende-Patch aktiv (0x573215)");
+}
+/* v1.28: terrain texture detail. The ground texture is a pyramid of tiles (object 0x954A10, 32 levels of 0x434 bytes from +0x14; tile of
+   level n = 2^n cells, always 256x256 texels). Around the camera only +-radius tiles of each level are used (radius 1, levels 5/6: 2), so
+   on current screens a texel covers 3-4 pixels. 0x5391E0(obj, camera position) works out these areas once per frame (call 0x559A82):
+   hk_tq_area raises the radius (level +8) and the height limit (level +0x10, for the real instead of the logical resolution) only during
+   this call. 0x5385B0 allocates the tile list of a level when an area is loaded (calls 0x53AC3D/0x53AE30): hk_tq_alloc makes it big enough
+   (level +0x18), otherwise tiles would be rebuilt every frame. Limit: the game's table of visible tiles 0x953980 has 512 entries. A radius
+   of 4 gives at most 81 + 6 * 65 + 21 = 492 tiles; the camera zoom widens the area too, so the radius is lowered until radius + zoom <= 4. */
+#define TQ_OBJ ((BYTE *)0x954A10)
+static void __fastcall hk_tq_alloc(BYTE *t, void *edx, void *hdr)
+{
+    int lv = *(int *)(t + 0x1C), top = *(int *)(TQ_OBJ + 0x8698), d = top - lv, want = 9 * 9 * 2; (void)edx;
+    if (lv >= 0 && lv < 32 && t == TQ_OBJ + 0x14 + lv * 0x434 && d > 0 && d < 16 && *(int *)(t + 4) && !*(int *)(t + 0x14)) {
+        if (d < 5 && want > 1 << (2 * d)) want = 1 << (2 * d);   /* not more than the whole area has */
+        if (*(int *)(t + 0x18) < want) *(int *)(t + 0x18) = want;
+    }
+    ((void (__thiscall *)(void*, void*))0x5385B0)(t, hdr);
+}
+static void __fastcall hk_tq_area(BYTE *o, void *edx, float *cam)
+{
+    int r0[32], lv, n = *(int *)0x752098, top = *(int *)(o + 0x8698), on = g_tq > 0; float h0[32], zoom, fov, z = 1, hk = g_scale_on ? cfg.uipct / 100.0f : 1; (void)edx;
+    if (n > g_tq_max && n < 4096) { char b[80]; if (n / 100 > g_tq_max / 100) { wsprintfA(b, "Gelaende-Kacheln: %d in einem Bild (Grenze 512, Stufe %d)", n, g_tq); logw(b); } g_tq_max = n; }
+    if (n > 500 && g_tq > 1) { g_tq--; logw("Gelaende-Texturen: Grenze fast erreicht -> eine Stufe weniger"); }
+    if (on) {   /* same zoom factor as in 0x5391E0: tan(fov/2) / tan(fov/2/zoom) */
+        BYTE *app = *(BYTE **)0x65AF70, *rn = app ? *(BYTE **)(app + 8) : 0;
+        zoom = ((float (__cdecl *)(void))0x4B12C0)(); fov = rn ? *(float *)(rn + 0x1290) * 0.008726646f : 0;
+        if (zoom > 0.01f && fov > 0.01f && fov < 1.5f && fov / zoom < 1.5f) z = (float)(xtan(fov) / xtan(fov / zoom)); else on = 0;
+        if (!(z > 0.01f && z < 100)) on = 0;
+    }
+    if (on) for (lv = 0; lv < 32; lv++) {
+        BYTE *t = o + 0x14 + lv * 0x434; int r, w, cnt, d = top - lv;
+        r = r0[lv] = *(int *)(t + 8); h0[lv] = *(float *)(t + 0x10);
+        if (lv >= top || !*(int *)(t + 4) || r < 1 || r > 8) continue;
+        for (r = g_tq + 1; r > r0[lv]; r--) {
+            w = (int)((r + 0.5f) * z + 0.01f); if (w > 4) continue;
+            cnt = (2 * w + 1) * (2 * w + 1); if (d < 5 && cnt > 1 << (2 * d)) cnt = 1 << (2 * d);
+            if (*(int *)(t + 0x14) || *(int *)(t + 0x18) >= cnt) break;   /* all tiles loaded, or the list is big enough */
+        }
+        if (r > r0[lv]) *(int *)(t + 8) = r;
+        *(float *)(t + 0x10) = h0[lv] * hk;
+    }
+    ((void (__thiscall *)(void*, float*))0x5391E0)(o, cam);
+    if (on) for (lv = 0; lv < 32; lv++) { BYTE *t = o + 0x14 + lv * 0x434; *(int *)(t + 8) = r0[lv]; *(float *)(t + 0x10) = h0[lv]; }
+}
+static void install_tq_hooks(void)
+{
+    static const struct { DWORD at, to; void *fn; } c[3] = { { 0x53AC3D, 0x5385B0, (void *)hk_tq_alloc }, { 0x53AE30, 0x5385B0, (void *)hk_tq_alloc }, { 0x559A82, 0x5391E0, (void *)hk_tq_area } };
+    DWORD op; int i;
+    for (i = 0; i < 3; i++) { BYTE *p = (BYTE *)c[i].at; if (p[0] != 0xE8 || *(DWORD *)(p + 1) != c[i].to - (c[i].at + 5)) { logw("FEHLER: Bytes unerwartet, Gelaende-Texturen aus (0x53AC3D/0x53AE30/0x559A82)"); return; } }
+    for (i = 0; i < 3; i++) { BYTE *p = (BYTE *)c[i].at; VirtualProtect(p, 5, 0x40, &op); *(DWORD *)(p + 1) = (DWORD)c[i].fn - (c[i].at + 5); VirtualProtect(p, 5, op, &op); }
+    g_tq_ok = 1; logw("Gelaende-Textur-Hooks aktiv (0x53AC3D/0x53AE30/0x559A82)");
+}
+/* v1.29: ground in few draw calls. 0x54EA40(land) fills the dynamic index buffer [land+0x60] (0x5FFFA bytes, 16 bit) with triangle fans, fan i =
+   indices 0x711C40[i] .. 0x711C40[i+1], count 0x7520A0. The game draws every fan with its own call (about 2900 per frame) although the texture
+   changes only about 40 times. hk_lb_build lets the game write into normal memory (stand-in index buffer, only Lock/Unlock are used there),
+   then copies the fans to the real buffer and appends the same triangles as lists. The two draw loops (0x53E7C0 ground tiles, 0x53EA70 light
+   maps) are replaced by one call for all fans of a texture. Same triangles, same order. If the lists do not fit, the fans are drawn as before. */
+#define LB_BYTES 0x5FFFA
+#define LB_FANS 0x10000
+static WORD g_lb_ix[LB_BYTES / 2 + 1]; static DWORD g_lb_st[LB_FANS + 1], g_lb_n, g_lb_calls, g_lb_log;
+static HRESULT WINAPI lb_lock(void *o, UINT off, UINT size, BYTE **out, DWORD fl) { *out = (BYTE *)g_lb_ix; return 0; }
+static HRESULT WINAPI lb_unlock(void *o) { return 0; }
+static void *g_lb_vt[16] = { [11] = (void *)lb_lock, [12] = (void *)lb_unlock };
+static struct { void **vt; } g_lb_fake = { g_lb_vt };
+static void __fastcall hk_lb_build(BYTE *land)
+{
+    void (__fastcall *org)(BYTE *) = (void (__fastcall *)(BYTE *))0x54EA40;
+    const DWORD *fs = (const DWORD *)0x711C40; void *ib = *(void **)(land + 0x60); BYTE *dst = 0; WORD *w; DWORD n, tot, i, k, e, o, lst;
+    if (g_lb_n && g_lb_n > g_lb_log + g_lb_log / 2) { char b[80]; g_lb_log = g_lb_n; wsprintfA(b, "Gelaende-Zeichnen: %u Faecher in %u Aufrufen", g_lb_n, g_lb_calls); logw(b); }
+    g_lb_n = g_lb_calls = 0;
+    if (!g_lb || !ib) { org(land); return; }
+    *(void **)(land + 0x60) = &g_lb_fake; org(land); *(void **)(land + 0x60) = ib;
+    n = *(DWORD *)0x7520A0; tot = *(DWORD *)0x7520A4;
+    if (tot > LB_BYTES / 2) tot = LB_BYTES / 2;
+    if (((HRESULT (WINAPI *)(void*, UINT, UINT, BYTE**, DWORD))VT(ib)[11])(ib, 0, LB_BYTES, &dst, 0x2000) < 0 || !dst) {   /* v1.35: must not happen; from the next frame on like the game */
+        g_lb = 0; logw("FEHLER: Boden-Indexpuffer nicht beschreibbar, Gelaende-Zusammenfassung aus"); return; }
+    memcpy(dst, g_lb_ix, tot * 2);
+    w = (WORD *)dst; o = tot;
+    if (n && n <= LB_FANS) {
+        for (i = 0; i < n; i++) {
+            g_lb_st[i] = o; k = fs[i]; e = fs[i + 1];
+            if (e > tot || k > e) break;
+            if (e - k < 3) continue;
+            lst = (e - k - 2) * 3; if (o + lst > LB_BYTES / 2) break;
+            { WORD c = g_lb_ix[k]; for (k++; k + 1 < e; k++) { w[o++] = g_lb_ix[k]; w[o++] = g_lb_ix[k + 1]; w[o++] = c; } }
+        }
+        if (i == n) { g_lb_st[n] = o; g_lb_n = n; }
+    }
+    ((PFN_v)VT(ib)[12])(ib);
+}
+static void lb_draw(void *d, DWORD a, DWORD b)   /* fans a .. b-1 */
+{
+    typedef HRESULT (WINAPI *DIP)(void*, DWORD, UINT, UINT, UINT, UINT);
+    const DWORD *fs = (const DWORD *)0x711C40; DWORD nv = *(DWORD *)0x7520B0;
+    if (b <= g_lb_n) { DWORD pc = (g_lb_st[b] - g_lb_st[a]) / 3; g_lb_calls++; if (pc) ((DIP)VT(d)[71])(d, 4, 0, nv, g_lb_st[a], pc); return; }
+    for (; a < b; a++) ((DIP)VT(d)[71])(d, 6, 0, nv, fs[a], fs[a + 1] - fs[a] - 2);
+}
+static void af_land(void *d);
+static void __cdecl lb_tile(void *d, DWORD a, DWORD b) { af_land(d); lb_draw(d, a, b); }
+static void __cdecl lb_light(void *d, DWORD a, DWORD b) { lb_draw(d, a, b); }
+static int lb_diff(const void *a, const void *b, int n) { const BYTE *p = a, *q = b; while (n--) if (*p++ != *q++) return 1; return 0; }
+static void install_lb_hooks(void)
+{
+    /* 0x53E7C0: esi = device, ebx = first fan, edi = end; 0x53EA70: esi = device, edi = first fan, ebp = end */
+    static const BYTE o1[7] = { 0x8B, 0x04, 0x9D, 0x40, 0x1C, 0x71, 0x00 }, o2[7] = { 0x8B, 0x04, 0xBD, 0x40, 0x1C, 0x71, 0x00 };
+    static const BYTE call[6] = { 0xFF, 0x92, 0x1C, 0x01, 0x00, 0x00 };
+    BYTE *p0 = (BYTE *)0x53EB07, *p1 = (BYTE *)0x53E7C0, *p2 = (BYTE *)0x53EA70, c[15]; DWORD op;
+    if (p0[0] != 0xE8 || *(DWORD *)(p0 + 1) != 0x54EA40 - 0x53EB0C || lb_diff(p1, o1, 7) || lb_diff(p2, o2, 7) || lb_diff((void *)0x53E7E2, call, 6) || lb_diff((void *)0x53EA92, call, 6)) {
+        logw("FEHLER: Bytes unerwartet, Gelaende-Zusammenfassung aus (0x53EB07/0x53E7C0/0x53EA70)"); return; }
+    c[0] = 0x57; c[1] = 0x53; c[2] = 0x56; c[3] = 0xE8; *(DWORD *)(c + 4) = (DWORD)lb_tile - (0x53E7C0 + 8);   /* push edi, ebx, esi; call */
+    c[8] = 0x83; c[9] = 0xC4; c[10] = 0x0C; c[11] = 0x8B; c[12] = 0xDF; c[13] = 0xEB; c[14] = 0x53E7ED - (0x53E7C0 + 15);   /* add esp,12; mov ebx,edi; jmp */
+    VirtualProtect(p1, 15, 0x40, &op); memcpy(p1, c, 15); VirtualProtect(p1, 15, op, &op);
+    c[0] = 0x55; c[1] = 0x57; *(DWORD *)(c + 4) = (DWORD)lb_light - (0x53EA70 + 8);   /* push ebp, edi, esi; call */
+    c[11] = 0xEB; c[12] = 0x53EA9D - (0x53EA70 + 13);   /* add esp,12; jmp */
+    VirtualProtect(p2, 13, 0x40, &op); memcpy(p2, c, 13); VirtualProtect(p2, 13, op, &op);
+    VirtualProtect(p0, 5, 0x40, &op); *(DWORD *)(p0 + 1) = (DWORD)hk_lb_build - 0x53EB0C; VirtualProtect(p0, 5, op, &op);
+    logw(g_lb ? "Gelaende-Zusammenfassung aktiv (0x53EB07/0x53E7C0/0x53EA70)" : "Gelaende-Zusammenfassung per INI aus");
 }
 /* v0.94: shadow resolution per type. 0x473800(shadowObj) computes the shadow level floor(dist * LODs / FastShadowDistance)
    and stores it at 0x47387E in [obj+0xB8] (level n = TextureSize >> n, >= LODs = simplified shadow). The patch calls
@@ -1201,7 +1334,7 @@ static PFN_Rel o_TexRelease, o_CubeRelease, o_VolRelease, o_IBRelease;
 static unsigned long WINAPI hk_TexRelease(void *t)  { unsigned long rc = o_TexRelease(t);  if (!rc) rt_del(t); return rc; }
 static unsigned long WINAPI hk_CubeRelease(void *t) { unsigned long rc = o_CubeRelease(t); if (!rc) rt_del(t); return rc; }
 static unsigned long WINAPI hk_VolRelease(void *t)  { unsigned long rc = o_VolRelease(t);  if (!rc) rt_del(t); return rc; }
-static unsigned long WINAPI hk_IBRelease(void *t)   { unsigned long rc = o_IBRelease(t);   if (!rc) rt_del(t); return rc; }
+static unsigned long WINAPI hk_IBRelease(void *t)   { unsigned long rc = o_IBRelease(t);   if (!rc) { rt_del(t); fb_lock(t, 0); } return rc; }
 static unsigned long WINAPI hk_VBRelease(void *vb);
 static void rt_hook_rel(void *obj, PFN_Rel *orig, void *fn)   /* hook the class's Release slot once (same vtable not twice) */
 {
@@ -1235,10 +1368,24 @@ static HRESULT WINAPI hk_CCube(void *d, UINT e, UINT lv, DWORD us, DWORD f, DWOR
     if (hr >= 0 && out && *out) { rt_hook_rel(*out, &o_CubeRelease, (void *)hk_CubeRelease); rt_add(*out, tex_bytes(e, e, 6, lv, f), 1); }
     return hr;
 }
+/* v1.35: Direct3D 8 has two classes of vertex and of index buffers (default pool / managed or software processing), each with its own Lock.
+   The Lock of the other class returns S_OK with a null pointer, so the original functions are kept per vtable. */
+static struct { void **vt; PFN_VBLock lock; PFN_Rel rel; } bk_t[8]; static int bk_n;
+static int bk_find(void **vt) { int i; for (i = 0; i < bk_n; i++) if (bk_t[i].vt == vt) return i; return -1; }
+static HRESULT WINAPI hk_BKLock(void *b, UINT off, UINT len, BYTE **pp, DWORD fl);
+static unsigned long WINAPI hk_BKRelease(void *b);
+static void bk_hook(void *b)   /* every index buffer class, vertex buffer classes without hk_VBLock */
+{
+    void **vt = VT(b), *rel = vt[2];
+    if (vt[11] == (void *)hk_VBLock || bk_find(vt) >= 0 || bk_n >= 8) return;
+    bk_t[bk_n].vt = vt; bk_t[bk_n].lock = (PFN_VBLock)vt[11]; bk_t[bk_n].rel = (PFN_Rel)rel; bk_n++;
+    hook_slot(vt, 11, (void *)hk_BKLock);
+    if (rel != (void *)hk_IBRelease && rel != (void *)hk_VBRelease) hook_slot(vt, 2, (void *)hk_BKRelease);
+}
 static HRESULT WINAPI hk_CIB(void *d, UINT len, DWORD us, DWORD f, DWORD pool, void **out)
 {
     HRESULT hr = o_CIB(d, len, us, f, pool, out);
-    if (hr >= 0 && out && *out) { rt_hook_rel(*out, &o_IBRelease, (void *)hk_IBRelease); rt_add(*out, len, 3); }
+    if (hr >= 0 && out && *out) { rt_hook_rel(*out, &o_IBRelease, (void *)hk_IBRelease); rt_add(*out, len, 3); bk_hook(*out); }   /* v1.35 */
     return hr;
 }
 static void twin_release(VBS *e) { if (e->twin) { void *t = e->twin; e->twin = 0; ((PFN_v)VT(t)[2])(t); } }
@@ -1266,7 +1413,7 @@ static void twins_release_all(void)   /* before Reset: DEFAULT pool resources mu
 static unsigned long WINAPI hk_VBRelease(void *vb)
 {
     unsigned long rc = o_VBRelease(vb); int i;
-    if (rc == 0) rt_del(vb);   /* v0.68 */
+    if (rc == 0) { rt_del(vb); fb_lock(vb, 0); }   /* v0.68, v1.34 */
     if (rc == 0) for (i = 0; i < g_nvbs; i++) if (g_vbs[i].vb == vb) { g_vbs[i].vb = 0; g_vbs[i].pend = 0; twin_release(&g_vbs[i]); break; }
     return rc;
 }
@@ -1294,7 +1441,7 @@ static void twin_refill(VBS *e)       /* rescale the twin completely from the sh
 static HRESULT WINAPI hk_VBLock(void *vb, UINT off, UINT len, BYTE **pp, DWORD fl)
 {
     VBS *e;
-    g_st_lock++; g_st_lockb += len;
+    g_st_lock++; g_st_lockb += len; fb_lock(vb, fl);
     if (!(g_scale_on || MM_WANT()) || !(e = vbs_get(vb, 1)) || !e->sh || (g_scale_on && !e->twin)) return o_VBLock(vb, off, len, pp, fl);
     if (!len || off + len > e->size) len = e->size - off;
     e->off = off; e->len = len; e->fl = fl; e->pend = 1;
@@ -1320,11 +1467,13 @@ static HRESULT WINAPI hk_VBUnlock(void *vb)
 }
 
 /* --- Device hooks -------------------------------------------------------- */
-static HRESULT WINAPI hk_SVS(void *d, DWORD h) { g_fvf = h; return o_SVS(d, h); }
-static HRESULT WINAPI hk_STex(void *d, DWORD st, void *t) { g_st_tex++; t = mmt_cur(t); if (!st) g_tex0 = t; return o_STex(d, st, t); }   /* v0.96: minimap copy */
+static HRESULT WINAPI hk_SVS(void *d, DWORD h) { if (h != g_fvf) fb_flush(d); g_fvf = h; return o_SVS(d, h); }
+static void af_tex(void *d, void *t);   /* v1.29 */
+static HRESULT WINAPI hk_STex(void *d, DWORD st, void *t) { g_st_tex++; t = mmt_cur(t); if (!fb_tex_same(st, t)) fb_flush(d); if (!st) { g_tex0 = t; if (g_af && t) af_tex(d, t); } return o_STex(d, st, t); }   /* v0.96: minimap copy */
 static void mod_name(DWORD a, char *out, int max);
 static HRESULT WINAPI hk_SVP(void *d, const DWORD *vp)
 {
+    fb_flush(d);
     DWORD v[6], ra = (DWORD)__builtin_return_address(0);
     /* v44: pass SetViewport from foreign modules (e.g. Steam overlay, works in real resolution) through unchanged
        and do NOT store it as the game viewport -> otherwise menu/image enlarged 2x */
@@ -1364,7 +1513,7 @@ static void stage_update(void)   /* after every projection: update stage mapping
 static void vp_reset_full(void) { g_vp[0] = g_vp[1] = 0; g_vp[2] = g_gw; g_vp[3] = g_gh; ((float *)g_vp)[4] = 0; ((float *)g_vp)[5] = 1; g_vp_valid = 1; }
 static HRESULT WINAPI hk_SRT(void *d, void *rt, void *z)
 {
-    HRESULT hr = o_SRT(d, rt, z);
+    HRESULT hr; fb_sync(d); hr = o_SRT(d, rt, z);
     if (hr >= 0 && rt) {
         DWORD sd[8]; int full = 0;
         if (rt != g_bbsurf && ((PFN_vp)VT(rt)[8])(rt, sd) >= 0)                 /* Surface::GetDesc: W=sd[6], H=sd[7] */
@@ -1379,6 +1528,7 @@ static HRESULT WINAPI hk_SRT(void *d, void *rt, void *z)
 static HRESULT WINAPI hk_Clear(void *d, DWORD n, const long *r, DWORD fl, DWORD c, float z, DWORD st)
 {
     static long rr[4 * 64]; DWORD i;
+    fb_flush(d);
     if (!g_scale_on || !g_rt_bb || !n || !r || n > 64) return o_Clear(d, n, r, fl, c, z, st);
     for (i = 0; i < n * 4; i += 2) { rr[i] = (long)((r[i] * g_st_c + g_st_o) * g_sx + 0.5f); rr[i + 1] = (long)(r[i + 1] * g_sy + 0.5f); }
     return o_Clear(d, n, rr, fl, c, z, st);
@@ -1394,10 +1544,12 @@ static HRESULT WINAPI hk_CVB(void *d, UINT len, DWORD usage, DWORD fvf, DWORD po
         if ((o = hook_slot(VT(*out), 2, (void *)hk_VBRelease))) o_VBRelease = (PFN_Rel)o;
         logw("VertexBuffer-Hooks aktiv");
     }
+    if (hr >= 0 && out && *out && o_VBLock) bk_hook(*out);   /* v1.35 */
     return hr;
 }
 static HRESULT WINAPI hk_SSS(void *d, UINT n, void *vb, UINT stride)
 {
+    if (n || vb != g_ss_vb || stride != g_ss_stride) fb_flush(d);
     if (n == 0) { g_ss_vb = vb; g_ss_stride = stride; }
     return o_SSS(d, n, vb, stride);
 }
@@ -1407,6 +1559,8 @@ typedef HRESULT (WINAPI *PFN_GSS)(void*, UINT, void**, UINT*);
 static void query_state(void *d)
 {
     DWORD f = 0; void *vb = 0; UINT st = 0;
+    if (!g_qs) return;   /* v1.34: the hooks know the state, ask only after state blocks etc. (was: every draw call) */
+    g_qs--;
     if (((PFN_p)VT(d)[77])(d, &f) >= 0) g_fvf = f;                              /* GetVertexShader */
     if (((PFN_GSS)VT(d)[84])(d, 0, &vb, &st) >= 0) {                            /* GetStreamSource (AddRef) */
         g_ss_vb = vb; g_ss_stride = st;
@@ -1427,6 +1581,8 @@ static void *draw_twin(void)   /* scaled twin only when drawing to the backbuffe
 static int tgt_is_circle(void) { const BYTE *o = *(const BYTE **)0x65AF34; return o && o[0xE2]; }
 static HRESULT WINAPI hk_DP(void *d, DWORD pt, UINT sv, UINT pc)
 {
+    if (!g_st_draw && g_auto) ft_first();
+    fb_sync(d);
     g_st_draw++; g_st_prim += pc;
     void *t; HRESULT hr;
     query_state(d); if (HUD_SKIP() || TGT_SKIP()) { if (g_capturing && !g_in_overlay) cap_draw("SKIP-DP", pt, nverts(pt, pc), 0, 0, 0); return 0; } t = draw_twin();
@@ -1442,7 +1598,7 @@ static void rect(float x, float y, float w, float h, DWORD c);
    for the GPU to finish the whole frame so far (shadows etc.) on every minimap draw, CPU and GPU ran one after the other.
    Now DYNAMIC|WRITEONLY in the DEFAULT pool and locked with DISCARD (fresh memory per lock, no wait).
    g_mm_sync = 1: old behaviour (for comparison in game, INI [Minimap] SyncLock). */
-typedef struct { void *src, *scr; UINT size; int dyn, isdyn; } MMS;   /* dyn = mode it was made for, isdyn = really dynamic */
+typedef struct { void *src, *scr; UINT size; int dyn, isdyn; UINT end; } MMS;   /* dyn = mode it was made for, isdyn = really dynamic */
 static MMS g_mms[8];
 static void *mm_scratch(VBS *e)
 {
@@ -1456,11 +1612,20 @@ static void *mm_scratch(VBS *e)
         static int ln; if (!ln++) logw("Minimap: dynamischer Hilfspuffer nicht moeglich -> alter Puffer");
         dyn = 0; }
     if (!dyn && o_CVB(g_dev3d, d[4], d[2], d[5], d[3], &g_mms[i].scr) < 0) { g_mms[i].scr = 0; g_mms[i].src = 0; return 0; }
-    g_mms[i].src = e->vb; g_mms[i].size = e->size; g_mms[i].dyn = !g_mm_sync; g_mms[i].isdyn = dyn;   /* fallback keeps the mode tag so it is not recreated every frame */
+    g_mms[i].src = e->vb; g_mms[i].size = e->size; g_mms[i].dyn = !g_mm_sync; g_mms[i].isdyn = dyn; g_mms[i].end = 0;   /* fallback keeps the mode tag so it is not recreated every frame */
     return g_mms[i].scr;
 }
-static DWORD mm_lockfl(VBS *e) { int i; for (i = 0; i < 8; i++) if (g_mms[i].src == e->vb && g_mms[i].scr) break;
-    return i < 8 && g_mms[i].isdyn ? 0x2000 /*DISCARD*/ : 0; }
+/* v1.30: DISCARD on every lock meant a new ~114 KB buffer per map marker (100 enemies = 100 per frame), the driver stalled (16 % of the
+   samples in slow frames). The game fills its own buffer front to back, so everything behind the last written byte (end) is unused
+   since the last DISCARD: lock that with NOOVERWRITE, DISCARD only when the game starts again at the front. */
+static DWORD mm_lockfl(VBS *e, UINT a, UINT n)
+{
+    int i; DWORD fl; for (i = 0; i < 8; i++) if (g_mms[i].src == e->vb && g_mms[i].scr) break;
+    if (i == 8 || !g_mms[i].isdyn) return 0;
+    fl = g_mms[i].end && a >= g_mms[i].end ? 0x1000 /*NOOVERWRITE*/ : 0x2000 /*DISCARD*/;
+    g_mms[i].end = a + n;
+    return fl;
+}
 static void mm_release_all(void) { int i; for (i = 0; i < 8; i++) if (g_mms[i].scr) { void *t = g_mms[i].scr; g_mms[i].scr = 0; g_mms[i].src = 0; ((PFN_v)VT(t)[2])(t); } }
 /* v30: minimap texture (stage 0) saved once as TGA to grafikmod\minimap_tex<n>.tga + state to the log */
 static BYTE g_mm_row[4096];
@@ -1630,7 +1795,7 @@ static int mm_draw(void *d, DWORD pt, UINT mi, UINT nv, UINT si, UINT pc, HRESUL
                 *hr = mk_draw(d, e->sh + a, st); return 1;
             }
         }
-        if (!(scr = mm_scratch(e)) || o_VBLock(scr, a, nv * st, &p, mm_lockfl(e)) < 0) return 0;   /* v0.93: DISCARD */
+        if (!(scr = mm_scratch(e)) || o_VBLock(scr, a, nv * st, &p, mm_lockfl(e, a, nv * st)) < 0) return 0;   /* v0.93: DISCARD, v1.30: NOOVERWRITE where possible */
         memcpy(p, e->sh + a, nv * st);
         for (i = 0; i < nv; i++) { float *q = (float *)(p + i * st);
             q[0] = (MMX(q[0]) * g_st_c + g_st_o) * g_sx; q[1] = MMY(q[1]) * g_sy; }
@@ -1774,9 +1939,13 @@ static __attribute__((noinline)) int mm_cursor_chain(void)
 }
 static HRESULT WINAPI hk_DIP(void *d, DWORD pt, UINT mi, UINT nv, UINT si, UINT pc)
 {
+    if (!g_st_draw && g_auto) ft_first();
     g_st_draw++; g_st_prim += pc;
     void *t; HRESULT hr;
     query_state(d);
+    if (fb_on && nv <= 100 && g_fvf == 0x11A && (pt == 4 || pt == 5) && !g_capturing && !g_in_overlay && !g_fog_sbrec
+        && (DWORD)__builtin_return_address(0) - 0x472000 < 0xE000 && fb_add(d, pt, mi, nv, si, pc)) return 0;   /* v1.34 */
+    fb_sync(d);
     if (g_capturing && !g_in_overlay && (DWORD)__builtin_return_address(0) == 0x459308) tgt_diag();   /* v0.63 */
     if (!g_mm_mid && !g_in_overlay && g_rt_bb && (DWORD)__builtin_return_address(0) == 0x4E63E5 && g_mm_seen && g_mm_on
         && (g_mm_frame || g_mm_kontur || g_mm_koord) && g_menu_a < 0.5f && !g_photo && IS_RHW() && mm_cursor_chain()) {
@@ -1805,6 +1974,8 @@ static HRESULT WINAPI hk_DIP(void *d, DWORD pt, UINT mi, UINT nv, UINT si, UINT 
 }
 static HRESULT WINAPI hk_DPUP(void *d, DWORD pt, UINT pc, const void *v, UINT stride)
 {
+    if (!g_st_draw && g_auto) ft_first();
+    fb_sync(d); g_qs = 2; fb_ibk = 0;   /* resets stream 0 (and the index buffer): ask again now and at the next draw */
     g_st_draw++; g_st_prim += pc;
     UINT n = nverts(pt, pc);
     if (!g_in_overlay) { DWORD f; if (((PFN_p)VT(d)[77])(d, &f) >= 0) g_fvf = f; }
@@ -1814,6 +1985,8 @@ static HRESULT WINAPI hk_DPUP(void *d, DWORD pt, UINT pc, const void *v, UINT st
 }
 static HRESULT WINAPI hk_DIPUP(void *d, DWORD pt, UINT mi, UINT nv, UINT pc, const void *idx, DWORD ifmt, const void *v, UINT stride)
 {
+    if (!g_st_draw && g_auto) ft_first();
+    fb_sync(d); g_qs = 2; fb_ibk = 0;   /* resets stream 0 (and the index buffer): ask again now and at the next draw */
     g_st_draw++; g_st_prim += pc;
     if (!g_in_overlay) { DWORD f; if (((PFN_p)VT(d)[77])(d, &f) >= 0) g_fvf = f; }
     if (g_capturing && !g_in_overlay) cap_draw("DIPUP", pt, nv, v, mi, stride);
@@ -1862,14 +2035,15 @@ static void grab_backbuffer(void *dev)
 static PFN_uu o_SRS; static PFN_v o_BSB; static PFN_p o_ESB; static PFN_u o_ASB;
 static HRESULT WINAPI hk_SRS(void *d, DWORD st, DWORD v)
 {
+    if (!fb_rs_same(st, v)) fb_flush(d);
     if (st == 28 && !g_in_overlay && !g_fog_sbrec) { g_fog_req = v; if (g_fog_off) v = 0; }
     return o_SRS(d, st, v);
 }
-static HRESULT WINAPI hk_BSB(void *d) { HRESULT r = o_BSB(d); if (r >= 0) g_fog_sbrec = 1; return r; }
-static HRESULT WINAPI hk_ESB(void *d, DWORD *t) { g_fog_sbrec = 0; return o_ESB(d, t); }
+static HRESULT WINAPI hk_BSB(void *d) { HRESULT r; fb_sync(d); r = o_BSB(d); if (r >= 0) g_fog_sbrec = 1; return r; }
+static HRESULT WINAPI hk_ESB(void *d, DWORD *t) { g_fog_sbrec = 0; fb_unknown(); return o_ESB(d, t); }
 static HRESULT WINAPI hk_ASB(void *d, DWORD t)
 {
-    HRESULT r = o_ASB(d, t); DWORD v;
+    HRESULT r; DWORD v; fb_sync(d); r = o_ASB(d, t); fb_unknown(); g_af_cur = -1;
     if (g_fog_off && !g_fog_sbrec && ((PFN_up)VT(d)[D_GetRenderState])(d, 28, &v) >= 0 && v) { g_fog_req = v; o_SRS(d, 28, 0); }
     return r;
 }
@@ -1882,9 +2056,277 @@ static void fog_apply(void *d)   /* after toggling in the menu */
     else o_SRS(d, 28, g_fog_req);
 }
 
+/* v1.27: anisotropic filtering. The game only knows point (1) and linear (2) minification (D3DTSS_MINFILTER 17): linear becomes
+   anisotropic (3), D3DTSS_MAXANISOTROPY (21) holds the strength (1 = same as linear). The overlay and state block recordings stay unchanged.
+   v1.29: only texture stage 0, and the full strength only for textures with smaller levels (models) and for the ground (af_land). Light maps,
+   shadows, effects and other textures with a single level gain nothing from it and get strength 1. */
+static PFN_uuu o_STSS;
+static HRESULT WINAPI hk_STSS(void *d, DWORD stage, DWORD type, DWORD v)
+{
+    fb_flush(d);
+    if (type == 17 && stage < 8 && !g_in_overlay && !g_fog_sbrec) { g_af_req[stage] = v == 3 ? 2 : v; if (!stage && g_af && g_af_max && v == 2) v = 3; }
+    return o_STSS(d, stage, type, v);
+}
+static int fb_rs_same(DWORD st, DWORD v)
+{
+    if (st >= 256 || g_fog_sbrec) return 0;
+    if (fb_rsk[st] && fb_rs[st] == v) return 1;
+    fb_rs[st] = v; fb_rsk[st] = 1; return 0;
+}
+static int fb_tex_same(DWORD st, void *t)
+{
+    if (st >= 8 || g_fog_sbrec) return 0;
+    if (fb_texk[st] && fb_tex[st] == t) return 1;
+    fb_tex[st] = t; fb_texk[st] = 1; return 0;
+}
+static void af_set(void *d, int full)
+{
+    int n = full ? 1 << g_af : 1;
+    if (!g_af || !g_af_max || !o_STSS || g_in_overlay || g_fog_sbrec) return;
+    if (n > g_af_max) n = g_af_max;
+    if (n != g_af_cur) { fb_flush(d); g_af_cur = n; o_STSS(d, 0, 21, n); }
+}
+static void af_tex(void *d, void *t) { if (g_af_max && !g_in_overlay) af_set(d, ((DWORD (WINAPI *)(void*))VT(t)[13])(t) > 1); }   /* 13 = GetLevelCount */
+static void af_land(void *d) { af_set(d, 1); }
+static void af_apply(void *d)   /* at start, after a change in the menu, after Reset */
+{
+    int on = g_af && g_af_max;
+    g_af_dirty = 0; g_af_cur = -1;
+    if (!o_STSS || !d || !g_af_max) return;
+    o_STSS(d, 0, 21, 1); if (g_af_req[0] == 2) o_STSS(d, 0, 17, on ? 3 : 2);
+}
+
+
+/* ---- v1.34: figure batching. The game draws creatures bone by bone: each part (4..60 vertices) sets one or two world matrices and issues
+ * its own draw call, up to 11000 per frame, more than half of them in runs with the same texture, material and lights. World matrices 0/1
+ * are remembered instead of being set, the draw calls are collected. Any other state change ends the run (fb_flush): from FB_MIN parts on
+ * the vertices are moved to world space here and drawn with one call (world matrix = identity), shorter runs are repeated as the game
+ * wanted them. fb_sync = fb_flush + set the pending matrices, needed before everything that draws or reads the device state.
+ * Source: FVF 0x11A (position, 3 weights, normal, texture coordinate; 44 bytes) in managed buffers, copied once per part. ---- */
+typedef float v4f __attribute__((vector_size(16)));
+typedef struct __attribute__((packed, aligned(4))) { v4f v; } v4u;
+typedef struct { v4f r[4]; float in2; int ok; int pad[2]; } FBM;                                     /* matrix rows, 1/scale^2, uniform scale? */
+typedef struct { v4f p, n; float u, v, w, pad; } FBV;
+typedef struct { void *vb, *ib; UINT base, mi, nv, si, pc, pt; FBV *vs; WORD *ix; int ni; } FBP;     /* cached part; ni < 0 = unusable */
+typedef struct { FBP *p; int m0, m1; } FBE;
+#define FB_MIN 4
+#define FB_NV 100
+#define FB_HASH 16384
+#define FB_ARENA 0x1000000
+#define FB_MAXE 512
+#define FB_MAXV 16000
+#define FB_MAXI 60000
+static __attribute__((aligned(16))) FBM fb_m[FB_MAXE * 2 + 2]; static int fb_nm, fb_cur[2] = { -1, -1 };
+static float fb_w[2][16]; static int fb_dirty[2], fb_known[2];
+static FBE fb_e[FB_MAXE]; static int fb_nv, fb_ni; static DWORD fb_blend;
+static FBP fb_tab[FB_HASH]; static int fb_ntab; static BYTE *fb_arena; static DWORD fb_apos;
+static void *fb_src[32]; static int fb_nsrc; static void *fb_ib; static UINT fb_base; static int fb_ibk;
+static float fb_out[FB_MAXV * 8 + 8]; static WORD fb_oix[FB_MAXI];
+static DWORD fb_rs[256]; static BYTE fb_rsk[256]; static void *fb_tex[8]; static BYTE fb_texk[8];
+static DWORD fb_c_in, fb_c_out, fb_c_batch, fb_c_reset, fb_c_bad, fb_c_sw;                                  /* statistics */
+typedef HRESULT (WINAPI *PFN_ST)(void*, DWORD, const void*); typedef HRESULT (WINAPI *PFN_SI)(void*, void*, UINT);
+typedef HRESULT (WINAPI *PFN_GI)(void*, void**, UINT*);
+static PFN_ST o_ST; static PFN_SI o_SI;
+static const __attribute__((aligned(16))) float fb_ident[16] = { 1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1 };
+
+static void fb_forget(void)   /* source data changed: throw the copies away (only without a pending run) */
+{ memset(fb_tab, 0, sizeof(fb_tab)); fb_ntab = 0; fb_apos = 0; fb_nsrc = 0; fb_c_reset++; }
+static void fb_lock(void *buf, DWORD fl)   /* the game writes to / frees a buffer */
+{
+    int i;
+    if (fl & 0x10) return;
+    for (i = 0; i < fb_nsrc; i++) if (fb_src[i] == buf) { if (g_dev3d) fb_flush(g_dev3d); fb_forget(); return; }
+}
+static void fb_unknown(void)   /* state block applied / device reset: nothing is known about the device state */
+{ memset(fb_rsk, 0, sizeof(fb_rsk)); memset(fb_texk, 0, sizeof(fb_texk)); fb_known[0] = fb_known[1] = fb_dirty[0] = fb_dirty[1] = 0; fb_cur[0] = fb_cur[1] = -1; fb_ibk = 0; g_qs = 1; }
+static int fb_note(void *b) { int i; for (i = 0; i < fb_nsrc; i++) if (fb_src[i] == b) return 1; if (fb_nsrc >= 32) return 0; fb_src[fb_nsrc++] = b; return 1; }
+static void fb_load(FBP *p)   /* copy one part out of the buffers of the game */
+{
+    DWORD vd[6], id[5]; BYTE *vp = 0, *ip = 0; UINT i, ni = p->pt == 4 ? p->pc * 3 : p->pc + 2; int n = 0; DWORD need;
+    p->ni = -1;
+    if (((PFN_vp)VT(p->vb)[13])(p->vb, vd) < 0 || ((PFN_vp)VT(p->ib)[13])(p->ib, id) < 0) return;   /* desc: format, type, usage, pool, size(, fvf) */
+    if (vd[3] != 1 || id[3] != 1 || id[0] != 101 || (p->base + p->mi + p->nv) * 44 > vd[4] || (p->si + ni) * 2 > id[4]) return;
+    if (!fb_note(p->vb) || !fb_note(p->ib)) return;
+    need = p->nv * sizeof(FBV) + ((p->pc * 6 + 15) & ~15u);
+    if (((PFN_VBLock)VT(p->vb)[11])(p->vb, (p->base + p->mi) * 44, p->nv * 44, &vp, 0x10) < 0 || !vp) return;   /* v1.35: through the vtable, right class */
+    p->vs = (FBV *)(fb_arena + fb_apos); p->ix = (WORD *)(p->vs + p->nv);
+    for (i = 0; i < p->nv; i++) { const float *s = (const float *)(vp + i * 44); FBV *v = p->vs + i;
+        v->p = (v4f){ s[0], s[1], s[2], 1 }; v->w = s[3]; v->n = (v4f){ s[6], s[7], s[8], 0 }; v->u = s[9]; v->v = s[10]; v->pad = 0; }
+    ((PFN_v)VT(p->vb)[12])(p->vb);
+    if (((PFN_VBLock)VT(p->ib)[11])(p->ib, p->si * 2, ni * 2, &ip, 0x10) < 0 || !ip) return;
+    {   const WORD *s = (const WORD *)ip; int bad = 0;
+        for (i = 0; i < ni; i++) if (s[i] < p->mi || s[i] >= p->mi + p->nv) bad = 1;
+        if (!bad) for (i = 0; i < p->pc; i++) {
+            WORD a, b, c;
+            if (p->pt == 4) { a = s[i * 3]; b = s[i * 3 + 1]; c = s[i * 3 + 2]; }
+            else { a = s[i]; b = s[i + 1 + (i & 1)]; c = s[i + 2 - (i & 1)]; }
+            if (a == b || b == c || a == c) continue;
+            p->ix[n++] = (WORD)(a - p->mi); p->ix[n++] = (WORD)(b - p->mi); p->ix[n++] = (WORD)(c - p->mi); }
+        ((PFN_v)VT(p->ib)[12])(p->ib);
+        if (bad) return;
+    }
+    fb_apos += need; p->ni = n;
+}
+static FBP *fb_part(UINT pt, UINT mi, UINT nv, UINT si, UINT pc)
+{
+    DWORD h = ((DWORD)g_ss_vb >> 4) * 31 + ((DWORD)fb_ib >> 4) * 17 + (fb_base + mi) * 2654435761u + si * 40503u + nv * 97 + pc; int i;
+    h ^= h >> 15; h &= FB_HASH - 1;
+    for (i = 0; i < 32; i++, h = (h + 1) & (FB_HASH - 1)) {
+        FBP *p = &fb_tab[h];
+        if (!p->vb) {
+            if (fb_ntab > FB_HASH / 2 || fb_apos + nv * sizeof(FBV) + pc * 6 + 32 > FB_ARENA) return 0;
+            p->vb = g_ss_vb; p->ib = fb_ib; p->base = fb_base; p->mi = mi; p->nv = nv; p->si = si; p->pc = pc; p->pt = pt; fb_ntab++;
+            fb_load(p); if (p->ni < 0) fb_c_bad++;
+            return p;
+        }
+        if (p->si == si && p->mi == mi && p->base == fb_base && p->vb == g_ss_vb && p->ib == fb_ib && p->nv == nv && p->pc == pc && p->pt == pt) return p;
+    }
+    return 0;
+}
+static int fb_mat(int k)   /* index of the current world matrix k in the pool */
+{
+    FBM *m; const float *s = fb_w[k]; float a, b, c; int i;
+    if (fb_cur[k] >= 0) return fb_cur[k];
+    m = &fb_m[fb_nm]; for (i = 0; i < 4; i++) m->r[i] = (v4f){ s[i * 4], s[i * 4 + 1], s[i * 4 + 2], s[i * 4 + 3] };
+    a = s[0] * s[0] + s[1] * s[1] + s[2] * s[2]; b = s[4] * s[4] + s[5] * s[5] + s[6] * s[6]; c = s[8] * s[8] + s[9] * s[9] + s[10] * s[10];
+    m->ok = a > 1e-8f && b > a * 0.98f && b < a * 1.02f && c > a * 0.98f && c < a * 1.02f && s[3] == 0 && s[7] == 0 && s[11] == 0 && s[15] == 1;
+    m->in2 = m->ok ? 1.0f / a : 0;
+    return fb_cur[k] = fb_nm++;
+}
+static int fb_add(void *d, DWORD pt, UINT mi, UINT nv, UINT si, UINT pc)   /* 1 = collected */
+{
+    FBP *p; int m0, m1; DWORD bl;
+    if (!fb_known[0] || !g_ss_vb || g_ss_stride != 44) return 0;
+    if (!fb_arena && !(fb_arena = VirtualAlloc(0, FB_ARENA, 0x3000, 0x04))) { fb_on = 0; return 0; }
+    if (!fb_rsk[151]) { if (((PFN_up)VT(d)[D_GetRenderState])(d, 151, &fb_rs[151]) < 0) return 0; fb_rsk[151] = 1; }
+    if (!fb_rsk[153]) { if (((PFN_up)VT(d)[D_GetRenderState])(d, 153, &fb_rs[153]) < 0) return 0; fb_rsk[153] = 1; }
+    if (fb_rs[153]) { fb_c_sw++; return 0; }   /* v1.35: software vertex processing: DrawIndexedPrimitiveUP breaks the state of Direct3D 8 there */
+    bl = fb_rs[151]; if (bl > 1 || (bl && !fb_known[1])) return 0;
+    if (!fb_ibk) { void *ib = 0; if (((PFN_GI)VT(d)[86])(d, &ib, &fb_base) < 0 || !ib) return 0; ((PFN_v)VT(ib)[2])(ib); fb_ib = ib; fb_ibk = 1; }
+    if (!fb_ib) return 0;
+    if (fb_n && (fb_n >= FB_MAXE || fb_nv + nv > FB_MAXV || fb_ni + pc * 3 > FB_MAXI)) fb_flush(d);
+    p = fb_part(pt, mi, nv, si, pc);
+    if (!p) { if (fb_ntab > FB_HASH / 2 || fb_apos > FB_ARENA - 0x10000) { fb_flush(d); fb_forget(); } return 0; }
+    if (p->ni < 0) return 0;
+    if (!fb_n) { fb_nm = fb_nv = fb_ni = 0; fb_cur[0] = fb_cur[1] = -1; }
+    m0 = fb_mat(0); m1 = bl ? fb_mat(1) : m0;
+    if (!fb_m[m0].ok || !fb_m[m1].ok) return 0;
+    fb_blend = bl; fb_e[fb_n].p = p; fb_e[fb_n].m0 = m0; fb_e[fb_n].m1 = m1; fb_n++; fb_nv += nv; fb_ni += p->ni;
+    return 1;
+}
+#define SP(x) ((v4f){ (x), (x), (x), (x) })
+static void fb_xform(const FBE *e, float *o)
+{
+    const FBM *a = &fb_m[e->m0], *b = &fb_m[e->m1]; const FBV *v = e->p->vs; UINT i, n = e->p->nv; int two = e->m0 != e->m1;
+    v4f a0 = a->r[0], a1 = a->r[1], a2 = a->r[2], a3 = a->r[3], ai = SP(a->in2), b0 = b->r[0], b1 = b->r[1], b2 = b->r[2], b3 = b->r[3], bi = SP(b->in2);
+    for (i = 0; i < n; i++, v++, o += 8) {
+        v4f px = __builtin_shufflevector(v->p, v->p, 0, 0, 0, 0), py = __builtin_shufflevector(v->p, v->p, 1, 1, 1, 1), pz = __builtin_shufflevector(v->p, v->p, 2, 2, 2, 2);
+        v4f nx = __builtin_shufflevector(v->n, v->n, 0, 0, 0, 0), ny = __builtin_shufflevector(v->n, v->n, 1, 1, 1, 1), nz = __builtin_shufflevector(v->n, v->n, 2, 2, 2, 2);
+        v4f p = px * a0 + py * a1 + pz * a2 + a3, q = (nx * a0 + ny * a1 + nz * a2) * ai;
+        if (two) { v4f w = SP(v->w), w1 = SP(1.0f - v->w);
+            p = p * w + (px * b0 + py * b1 + pz * b2 + b3) * w1; q = q * w + (nx * b0 + ny * b1 + nz * b2) * bi * w1; }
+        ((v4u *)o)->v = p; ((v4u *)(o + 3))->v = q; o[6] = v->u; o[7] = v->v;
+    }
+}
+static void fb_flush(void *d)
+{
+    int n = fb_n, i, j, nv = 0, ni = 0;
+    if (!n) return;
+    fb_n = 0; fb_nv = fb_ni = 0; fb_c_in += n;
+    if (n < FB_MIN) {
+        int l0 = -1, l1 = -1;
+        for (i = 0; i < n; i++) { FBE *e = &fb_e[i]; FBP *p = e->p;
+            if (e->m0 != l0) { l0 = e->m0; o_ST(d, 256, &fb_m[l0]); }
+            if (fb_blend && e->m1 != l1) { l1 = e->m1; o_ST(d, 257, &fb_m[l1]); }
+            o_DIP(d, p->pt, p->mi, p->nv, p->si, p->pc); }
+        fb_c_out += n;
+    } else {
+        for (i = 0; i < n; i++) { FBE *e = &fb_e[i]; const WORD *s = e->p->ix;
+            fb_xform(e, fb_out + nv * 8);
+            for (j = 0; j < e->p->ni; j++) fb_oix[ni++] = (WORD)(s[j] + nv);
+            nv += e->p->nv; }
+        if (ni) {
+            o_ST(d, 256, fb_ident); if (fb_blend) o_SRS(d, 151, 0);
+            o_SVS(d, 0x112);                                                  /* position, normal, 1 texture coordinate */
+            o_DIPUP(d, 4, 0, nv, ni / 3, fb_oix, 101, fb_out, 32);            /* resets stream 0 and the index buffer */
+            o_SVS(d, 0x11A); if (fb_blend) o_SRS(d, 151, fb_blend);
+            o_SSS(d, 0, g_ss_vb, g_ss_stride); o_SI(d, fb_ib, fb_base);
+        }
+        fb_c_out++; fb_c_batch++; if (g_st_draw >= (DWORD)n) g_st_draw -= n - 1;
+    }
+    fb_dirty[0] = 1; if (fb_known[1]) fb_dirty[1] = 1;
+}
+static void fb_sync(void *d)
+{
+    fb_flush(d);
+    if (fb_dirty[0]) { fb_dirty[0] = 0; o_ST(d, 256, fb_w[0]); }
+    if (fb_dirty[1]) { fb_dirty[1] = 0; o_ST(d, 257, fb_w[1]); }
+}
+static HRESULT WINAPI hk_ST(void *d, DWORD t, const void *m)
+{
+    if ((t == 256 || t == 257) && m && !g_fog_sbrec) {
+        int k = (int)t - 256; memcpy(fb_w[k], m, 64); fb_known[k] = 1; fb_cur[k] = -1;
+        if (fb_on) { fb_dirty[k] = 1; return 0; }
+        fb_sync(d); fb_dirty[k] = 0; return o_ST(d, t, m);
+    }
+    if (t < 256) fb_flush(d); else fb_sync(d);
+    return o_ST(d, t, m);
+}
+static HRESULT WINAPI hk_SI(void *d, void *ib, UINT base) { if (!fb_ibk || ib != fb_ib || base != fb_base) fb_flush(d); if (!g_fog_sbrec) { fb_ib = ib; fb_base = base; fb_ibk = 1; } return o_SI(d, ib, base); }
+static HRESULT WINAPI hk_BKLock(void *b, UINT off, UINT len, BYTE **pp, DWORD fl) { int i = bk_find(VT(b)); fb_lock(b, fl); return bk_t[i].lock(b, off, len, pp, fl); }
+static unsigned long WINAPI hk_BKRelease(void *b) { unsigned long rc = bk_t[bk_find(VT(b))].rel(b); if (!rc) { rt_del(b); fb_lock(b, 0); } return rc; }
+/* every other call that changes, reads or uses the device state: F = end the run, S = also set the matrices */
+typedef HRESULT (WINAPI *PF0)(void*); typedef HRESULT (WINAPI *PF1)(void*, DWORD); typedef HRESULT (WINAPI *PF2)(void*, DWORD, DWORD);
+typedef HRESULT (WINAPI *PF3)(void*, DWORD, DWORD, DWORD); typedef HRESULT (WINAPI *PF5)(void*, DWORD, DWORD, DWORD, DWORD, DWORD);
+#define FBH0(n, f) static PF0 o_fb##n; static HRESULT WINAPI hk_fb##n(void *d) { f(d); return o_fb##n(d); }
+#define FBH1(n, f) static PF1 o_fb##n; static HRESULT WINAPI hk_fb##n(void *d, DWORD a) { f(d); return o_fb##n(d, a); }
+#define FBH2(n, f) static PF2 o_fb##n; static HRESULT WINAPI hk_fb##n(void *d, DWORD a, DWORD b) { f(d); return o_fb##n(d, a, b); }
+#define FBH3(n, f) static PF3 o_fb##n; static HRESULT WINAPI hk_fb##n(void *d, DWORD a, DWORD b, DWORD c) { f(d); return o_fb##n(d, a, b, c); }
+#define FBH5(n, f) static PF5 o_fb##n; static HRESULT WINAPI hk_fb##n(void *d, DWORD a, DWORD b, DWORD c, DWORD e, DWORD g) { f(d); return o_fb##n(d, a, b, c, e, g); }
+FBH3(16, fb_flush)  /* GetBackBuffer */       FBH5(28, fb_flush)  /* CopyRects */        FBH2(29, fb_flush)  /* UpdateTexture */
+FBH1(30, fb_flush)  /* GetFrontBuffer */      FBH0(35, fb_sync)   /* EndScene */         FBH2(38, fb_sync)   /* GetTransform */
+FBH1(42, fb_flush)  /* SetMaterial */         FBH2(44, fb_flush)  /* SetLight */         FBH2(46, fb_flush)  /* LightEnable */
+FBH2(48, fb_flush)  /* SetClipPlane */        FBH1(55, fb_sync)   /* CaptureStateBlock */ FBH2(57, fb_sync)  /* CreateStateBlock */
+FBH2(66, fb_flush)  /* SetPaletteEntries */   FBH1(68, fb_flush)  /* SetCurrentTexturePalette */ FBH5(74, fb_sync) /* ProcessVertices */
+FBH3(79, fb_flush)  /* SetVertexShaderConstant */ FBH1(88, fb_flush) /* SetPixelShader */ FBH3(91, fb_flush)  /* SetPixelShaderConstant */
+static PF2 o_MT; static HRESULT WINAPI hk_MT(void *d, DWORD t, DWORD m) { fb_sync(d); if (t == 256 || t == 257) { fb_known[t - 256] = 0; fb_cur[t - 256] = -1; } return o_MT(d, t, m); }
+static void fb_hook(void **vt)
+{
+    static const struct { int i; void *h, **o; } t[] = {
+#define T(n) { n, (void *)hk_fb##n, (void **)&o_fb##n }
+        T(16), T(28), T(29), T(30), T(35), T(38), T(42), T(44), T(46), T(48), T(55), T(57), T(66), T(68), T(74), T(79), T(88), T(91),
+        { 39, (void *)hk_MT, (void **)&o_MT }, { 85, (void *)hk_SI, (void **)&o_SI }, { 37, (void *)hk_ST, (void **)&o_ST } };   /* 37 last: only then matrices are held back */
+#undef T
+    int i; void *o;
+    fb_unknown();
+    for (i = 0; i < (int)(sizeof(t) / sizeof(t[0])); i++) if (!*t[i].o) { *t[i].o = vt[t[i].i]; if (!(o = hook_slot(vt, t[i].i, t[i].h))) *t[i].o = 0; else *t[i].o = o; }
+    logw(fb_on ? "Figuren-Buendelung aktiv" : "Figuren-Buendelung aus ([Graphics] FigureBatch=0)");
+}
+static void fb_frame(void *d, double ft, int slow)   /* once per frame; [Debug] FigureTest: 10 s with, 10 s without */
+{
+    static LONGLONG t0; static int n, ns; static double sum, dr; LONGLONG t; char l[420];
+    if (fb_n) fb_sync(d);
+    if (!g_fb_test) return;
+    QueryPerformanceCounter(&t); if (!t0) t0 = t;
+    if (ft < 200.0) { n++; sum += ft; dr += g_st_draw; if (slow) ns++; }
+    if ((double)(t - t0) < 10.0 * (double)g_tf) return;
+    wsprintfA(l, "Figurentest %s: %d Bilder, avg %d us, %d langsam, Aufrufe je Bild %d | Teile %u -> %u Aufrufe (%u Buendel) je 100 Bilder, Vorrat %d Teile / %u KB, verworfen %u, ungeeignet %u, Software %u",
+        fb_on ? "MIT " : "OHNE", n, n ? (int)(sum * 1000.0 / n) : 0, ns, n ? (int)(dr / n) : 0, n ? fb_c_in * 100 / n : 0, n ? fb_c_out * 100 / n : 0, n ? fb_c_batch * 100 / n : 0,
+        fb_ntab, fb_apos / 1024, fb_c_reset, fb_c_bad, n ? fb_c_sw * 100 / n : 0);
+    logw(l);
+    fb_sync(d); fb_on = !fb_on; n = ns = 0; sum = dr = 0; fb_c_in = fb_c_out = fb_c_batch = fb_c_sw = 0; t0 = t;
+}
+
 static void hook_draws(void *dev)
 {
     void **vt = VT(dev), *o;
+    if ((o = hook_slot(vt, 63, (void *)hk_STSS)))  o_STSS = (PFN_uuu)o;     /* v1.27 */
+    {   /* D3DCAPS8: +0x40 TextureFilterCaps (0x400 = MINFANISOTROPIC), +0x6C MaxAnisotropy */
+        DWORD caps[64], i, v; char b[80]; memset(caps, 0, sizeof(caps)); g_af_max = 0;
+        if (((PFN_vp)vt[7])(dev, caps) >= 0 && (caps[16] & 0x400) && caps[27] > 1) g_af_max = caps[27] > 16 ? 16 : (int)caps[27];
+        for (i = 0; i < 8; i++) g_af_req[i] = ((PFN_uup)vt[D_GetTSS])(dev, i, 17, &v) >= 0 ? v : 1;
+        g_af_dirty = 1; wsprintfA(b, "Anisotrope Filterung: Karte bis %dx, eingestellt %dx", g_af_max, g_af ? 1 << g_af : 0); logw(b);
+    }
     if ((o = hook_slot(vt, 23, (void *)hk_CVB)))   o_CVB = (PFN_CVB)o;
     if ((o = hook_slot(vt, 20, (void *)hk_CTex)))  o_CTex = (PFN_CTex)o;    /* v0.68 statistics */
     if ((o = hook_slot(vt, 21, (void *)hk_CVol)))  o_CVol = (PFN_CVol)o;
@@ -1906,7 +2348,7 @@ static void hook_draws(void *dev)
     if ((o = hook_slot(vt, 53, (void *)hk_ESB)))   o_ESB = (PFN_p)o;
     if ((o = hook_slot(vt, 54, (void *)hk_ASB)))   o_ASB = (PFN_u)o;
     if (o_SRS) { DWORD v; if (((PFN_up)vt[D_GetRenderState])(dev, 28, &v) >= 0) g_fog_req = v; if (g_fog_off) o_SRS(dev, 28, 0); }
-    g_dev3d = dev;
+    g_dev3d = dev; fb_hook(vt);   /* v1.34 */
     logw("Draw-Hooks aktiv (Skalierung/Aufzeichnung)");
 }
 
@@ -2308,7 +2750,28 @@ static void gfx_menu(int s)
     int x0 = u->x - pad, y;
     char l[48]; const char *tip = 0;
     if (!g_gloaded) gset_load();
-    y = u->top;
+    y = u->top; if (g_bbh < 800) lh = 11 * s;   /* v1.28: two more rows */
+    for (i = 0; i < 2; i++) {   /* v1.28: own settings of this mod, immediate (anisotropic filter moved here from tab VIEW) */
+        int cx = x0 + 2 * pad + lw + 3 * s, tw = sw - 9 * 6 * s, id = (NGSET + 1 + i) << 8, na = 4, st, cur = i ? g_af : g_tq, ok = i ? g_af_max > 0 : g_tq_ok;
+        if (i) { na = 1; while (na < 5 && (1 << na) <= g_af_max) na++; if (cur > na - 1) cur = na - 1; }
+        if (hit(x0, y, w, lh)) {
+            rect((float)x0, (float)y, (float)w, (float)lh, 0x40FFFFFF);
+            tip = i ? TR("SCHAERFERE TEXTUREN AUF SCHRAEG GESEHENEN FLAECHEN. BEIM BODEN SIEHT MAN DAS ERST ZUSAMMEN MIT BODENTEXTUREN 2 ODER 3, WEIL DAS SPIEL DEN BODEN SONST NUR GROB ZEICHNET. 16X = BESTE QUALITAET. WIRKT SOFORT.",
+                         "SHARPER TEXTURES ON SURFACES SEEN AT AN ANGLE. ON THE GROUND THIS ONLY SHOWS TOGETHER WITH GROUND TEXTURES 2 OR 3, BECAUSE THE GAME DRAWS THE GROUND COARSELY OTHERWISE. 16X = BEST QUALITY. TAKES EFFECT IMMEDIATELY.")
+                    : TR("ZEIGT DIE FEINEN BODENTEXTUREN IN GROESSEREM UMKREIS UM DEN DRACHEN. DAS SPIEL NIMMT SCHON KURZ VOR DIR GROBE. 3 = AM SCHAERFSTEN, BRAUCHT MEHR SPEICHER UND ETWAS LEISTUNG. WIRKT SOFORT.",
+                         "SHOWS THE FINE GROUND TEXTURES IN A WIDER AREA AROUND THE DRAGON. THE GAME SWITCHES TO COARSE ONES CLOSE TO YOU. 3 = SHARPEST, NEEDS MORE MEMORY AND SOME PERFORMANCE. TAKES EFFECT IMMEDIATELY.");
+        }
+        text(x0 + pad, y + 2 * s, i ? TR("ANISOTROPIE", "ANISOTROPIC FILTER") : TR("BODENTEXTUREN", "GROUND TEXTURES"), 0xFFA0E0FF);
+        if (!ok || na < 2) text(cx, y + 2 * s, TR("NICHT MOEGLICH", "NOT AVAILABLE"), 0xFF909090);
+        else {
+            st = slider(id, cx, y + 5 * s, tw, na, cur, s);
+            if (st != cur) { cur = st; if (i) { g_af = st; g_af_dirty = 1; save_ini_int("Graphics", "Anisotropy", g_af ? 1 << g_af : 0); } else { g_tq = st; save_ini_int("Graphics", "TerrainDetail", g_tq); } }
+            if (!cur) scpy(l, i ? TR("AUS", "OFF") : TR("SPIEL", "GAME")); else wsprintfA(l, i ? "%dX" : "%d", i ? 1 << cur : cur);
+            text(cx + tw + 5 * s, y + 2 * s, l, 0xFFFFFFFF);
+        }
+        y += lh;
+    }
+    rect((float)(x0 + pad), (float)(y + s), (float)(w - 2 * pad), (float)s, 0x60FFFFFF); y += 3 * s;
     for (i = 0; i < NGSET; i++) {
         const GSET *g = &gset[i]; int cx = x0 + 2 * pad + lw, cy = y + 1 * s, st;
         if (hit(x0, y, w, lh)) { tip = TR(gtip[i], gtip_en[i]); rect((float)x0, (float)y, (float)w, (float)lh, 0x40FFFFFF); }
@@ -2555,7 +3018,8 @@ static void ui(int s)
         if (button(ix, y, iw, bh, l, s)) { g_fog_off = !g_fog_off; g_fog_dirty = 1; save_ini_int("Graphics", "FogOff", g_fog_off); }
         ROWTIP(y, bh, "SCHALTET DEN ENTFERNUNGSNEBEL DES SPIELS AUS (SOFORT WIRKSAM). FERNE OBJEKTE KOENNEN DANN AM RAND DER SICHTWEITE PLOETZLICH ERSCHEINEN.",
                       "TURNS OFF THE GAME'S DISTANCE FOG (TAKES EFFECT IMMEDIATELY). DISTANT OBJECTS MAY THEN POP IN AT THE EDGE OF THE VIEW DISTANCE.");
-        y += lh + 4 * s;   /* v0.64 */
+        y += lh + 4 * s;
+        y += 2 * s;   /* v0.64 */
         wsprintfA(l, TR("GELAENDE BIS SICHTWEITE: %s", "TERRAIN TO VIEW DISTANCE: %s"), ON_OFF(g_land_on));
         if (button(ix, y, iw, bh, l, s)) { g_land_on = !g_land_on; save_ini_int("Graphics", "FullTerrain", g_land_on); }
         ROWTIP(y, bh, "AN: GELAENDE WIRD BIS ZUR SICHTWEITE (GRAFIK-EINSTELLUNGEN) GEZEICHNET. AUS: SPIEL-STANDARD (KAMERA-ZOOM x OBJEKT-SICHTWEITE). SOFORT WIRKSAM.",
@@ -2664,8 +3128,8 @@ static void ui(int s)
         /* v0.62: controls hint can be switched off */
         wsprintfA(l, TR("FREE CAM HINWEIS: %s", "FREE CAM HINT: %s"), ON_OFF(g_fchelp));
         if (button(ix, y, iw, bh, l, s)) { g_fchelp = !g_fchelp; save_ini_int("Overlay", "FreeCamHint", g_fchelp); }
-        ROWTIP(y, bh, "ZEIGT BEIM EINSCHALTEN DER FREE CAM OBEN KURZ DIE STEUERUNG AN.",
-                      "BRIEFLY SHOWS THE CONTROLS AT THE TOP WHEN FREE CAM IS TURNED ON.");
+        ROWTIP(y, bh, "ZEIGT BEIM EINSCHALTEN DER FREE CAM OBEN KURZ DIE STEUERUNG AN. KAMERAFAHRT: P = PUNKT SETZEN, RUECKTASTE = LOESCHEN, ENTER = START (EINSTELLUNGEN: FOTOMODUS, REITER FAHRT).",
+                      "BRIEFLY SHOWS THE CONTROLS AT THE TOP WHEN FREE CAM IS TURNED ON. CAMERA PATH: P = SET POINT, BACKSPACE = REMOVE, ENTER = RUN (SETTINGS: PHOTO MODE, PATH TAB).");
         y += lh + 4 * s;
         SUBEND();
     }
@@ -3214,6 +3678,20 @@ static BYTE *ph_app(int off, int need)   /* [[0x65AF70]+off], readable for need 
     if (!rd_ok((void *)0x65AF70, 4) || !(a = *(BYTE **)0x65AF70) || !rd_ok(a + off, 4) || !(p = *(BYTE **)(a + off)) || !rd_ok(p, need)) return 0;
     return p;
 }
+/* v1.26: network game guard ([Network] Guard, default 1, same as in the trainer and ScaleUp). The clock and the game speed
+   would change on this PC only, which splits the worlds of the players, so photo mode and time-lapse leave them alone in a
+   network game; camera, colors, effects and recording stay on. Session = holder [App+0x18]: +0 server, or +4 client that
+   is connected (+0x84). Same test as IsNetGame 0x46A3C0 without its "world is running" part. */
+static void net_tick(void)
+{
+    static int last; BYTE *h = g_guard ? ph_app(0x18, 8) : 0, *c; int n = 0;
+    if (h) {
+        if (*(DWORD *)h) n = 1;
+        else if ((c = *(BYTE **)(h + 4)) && rd_ok(c + 0x84, 4) && *(DWORD *)(c + 0x84)) n = 2;
+    }
+    if (n != last) logw(n == 1 ? "Netzspiel (Host): Uhr und Spieltempo gesperrt" : n ? "Netzspiel (Client): Uhr und Spieltempo gesperrt" : "Netzspiel beendet: Uhr und Spieltempo wieder frei");
+    g_netlock = last = n;
+}
 /* v1.22: time-lapse settings: recording time (real seconds), start time of day (0 = current, 1..48 = 00:00..23:30) and
    day/night speed (0 = STOP, -1 = NORMAL as the game, else real seconds per game day - the mod moves the clock itself,
    the game clock may stand still in photo mode) */
@@ -3235,19 +3713,56 @@ static void tl_finish(void);   /* GIF/MP4 writer, below shot_save */
 static int g_tl_due, g_tl_bbfail;   /* v1.21: frame due for bb_grab in draw_overlay; back buffer grab failed (MSAA) -> prepared screenshot frames */
 static int g_tl_day; static double g_tl_gt0;   /* v1.18: DAY/NIGHT recording; v1.20: time of day = g_tl_gt0 + one day * progress */
 static int tl_dur_ms(int p) { return tl_rec[p] * 1000; }   /* real recording time in ms */
+/* v1.27: camera path (functions above fc_tick). Points = x y z yaw pitch; g_cp_on: 1 path, 2 circle; g_cp_mode: 0 through the points,
+   1 / 2 circle around the dragon to the left / right; g_cp_tl: runs together with the time-lapse */
+#define CPMAX 12
+static float g_cp[CPMAX][5]; static int g_cpn, g_cp_on, g_cp_mode, g_cp_du = 4, g_cp_loop, g_cp_ease = 1, g_cp_tl = 1, g_cp_key = 0x50 /*P*/;
+static DWORD g_cp_el, g_cp_ms;
+static const short cp_durs[] = { 5, 10, 15, 20, 30, 45, 60, 90, 120, 180, 300, 600 };
+#define NCPD ((int)(sizeof(cp_durs) / sizeof(cp_durs[0])))
+static void cp_load(void); static void cp_add(void); static void cp_del(int all); static void cp_start(DWORD ms); static void cp_stop(void);
+
+/* v1.27: rainbow. The sky (Game+0x10) keeps the game's own rainbow at +0x60 (console command Cmd_Rainbow 0x58E270), drawn opposite the sun.
+   Object: +0x10 alpha << 24, +0x20 age, +0x28 life (30 s: fades in 5 s, out 10 s). While it is switched on the age is held in the middle;
+   strength = double at 0x6297A8 (17.85 = 7 % of 255), read only by the rainbow update 0x58E000. Stays until the free cam ends. */
+static int g_rb; static const BYTE rb_pct[] = { 0, 7, 15, 25, 40, 60 };
+#define NRB ((int)(sizeof(rb_pct) / sizeof(rb_pct[0])))
+static void rb_strength(int pct)
+{
+    static int cur = 7; double *k = (double *)0x6297A8; DWORD op;
+    if (pct == cur || !rd_ok(k, 8) || (cur == 7 && !(*k > 17.8 && *k < 17.9))) return;
+    VirtualProtect(k, 8, 0x04, &op); *k = 2.55 * pct; VirtualProtect(k, 8, op, &op); cur = pct;
+}
+static void rb_tick(void)   /* every frame, main thread */
+{
+    static int was; int want = g_fc ? g_rb : 0; BYTE *sky, *o;
+    if (!want && !was) return;
+    sky = ph_app(0x44, 0x14); sky = sky ? *(BYTE **)(sky + 0x10) : 0;
+    if (!sky || !rd_ok(sky + 0x60, 4)) { was = 0; rb_strength(7); return; }
+    o = *(BYTE **)(sky + 0x60);
+    if (want) {
+        if (!o && rd_ok((void *)0x58E270, 4) && *(DWORD *)0x58E270 == 0x65AF70A1) { ((void (__cdecl *)(void))0x58E270)(); o = *(BYTE **)(sky + 0x60); logw("Regenbogen an"); }
+        rb_strength(rb_pct[want]);
+        if (o && rd_ok(o, 0x30)) { PDBL(o, 0x20) = 15.0; *(DWORD *)(o + 0x10) = (DWORD)(rb_pct[want] * 255 / 100) << 24; was = 1; }
+    } else {
+        if (o && rd_ok(o, 0x30)) { PDBL(o, 0x20) = PDBL(o, 0x28) + 1.0; *(DWORD *)(o + 0x10) = 0; }   /* older than its life: the game removes it */
+        rb_strength(7); was = 0;
+    }
+}
 static void tl_start(void)
 {
     int d = tl_dur_ms(g_tl_pre); WORD t[8]; char b[120]; BYTE *w = ph_app(0xA8, 0x68);
     if (!w) { g_fcmsg = TR("ZEITRAFFER: NUR IM SPIEL", "TIME-LAPSE: IN GAME ONLY"); g_fcmsgt = 180; return; }
-    if (g_tl_st) { double tt = PDBL(w, 0x58); int day = (int)(tt / 86400.0); PDBL(w, 0x58) = (double)day * 86400.0 + (g_tl_st - 1) * 1800.0; }   /* v1.22: start time */
+    if (g_tl_st && !g_netlock) { double tt = PDBL(w, 0x58); int day = (int)(tt / 86400.0); PDBL(w, 0x58) = (double)day * 86400.0 + (g_tl_st - 1) * 1800.0; }   /* v1.22: start time */
     g_tl_gt0 = g_ph_hold = PDBL(w, 0x58);
-    g_tl_day = tl_dayd[g_tl_dd] > 0;   /* v1.22: the mod moves the clock (ph_tick) */
-    g_ph_dsp = tl_dayd[g_tl_dd] < 0 ? 10 : 0;   /* NORMAL = game speed x1, STOP and mod-driven = hold */
+    g_tl_day = tl_dayd[g_tl_dd] > 0 && !g_netlock;   /* v1.22: the mod moves the clock (ph_tick); v1.26: not in a network game */
+    g_ph_dsp = tl_dayd[g_tl_dd] < 0 || g_netlock ? 10 : 0;  /* NORMAL = game speed x1, STOP and mod-driven = hold */
     g_tl_fps = TL_FPS; g_tl_total = tl_clip[g_tl_ci] * g_tl_fps; g_tl_ms = (DWORD)d; g_tl_n = 0; g_tl_init = 0; g_tl_mp4 = 0; g_tl_t0 = GetTickCount();
     GetLocalTime(t);
     wsprintfA(g_tl_name, "timelapse_%04d%02d%02d_%02d%02d%02d", t[0], t[1], t[3], t[4], t[5], t[6]);
     g_tl_on = 1; g_tl_due = 0; g_tl_bbfail = 0;   /* v1.21 */
     wsprintfA(b, "Zeitraffer gestartet: %s, %d Bilder in %d s", g_tl_name, g_tl_total, d / 1000); logw(b);
+    if (g_cp_tl && !g_cp_on && (g_cp_mode || g_cpn >= 2)) cp_start((DWORD)d);   /* v1.27: camera path over the whole recording */
 }
 static void ph_tick(void)   /* every frame */
 {
@@ -3255,6 +3770,8 @@ static void ph_tick(void)   /* every frame */
     {   static int pp, pf, pz;   /* v1.17: photo mode on/off or photo FOV/zoom changed -> projection again */
         if (pp != g_photo || (g_photo && (pf != g_ph_fov || pz != g_ph_zoom))) { pp = g_photo; pf = g_ph_fov; pz = g_ph_zoom; reapply_projection(); } }
     int dsok = g_ph_ds0 >= 0 && g_ph_ds0 < 1e6;
+    { static int ld; if (!ld) { ld = 1; cp_load(); } }   /* v1.27 */
+    net_tick();   /* v1.26 */
     if (g_photo && !g_ph_was) {   /* photo mode started: save */
         g_ph_w0 = w; g_ph_was = 1;
         if (w) { g_ph_t0 = g_ph_hold = PDBL(w, 0x58); g_ph_ds0 = PDBL(w, 0x28); }
@@ -3263,6 +3780,7 @@ static void ph_tick(void)   /* every frame */
         if (w && w == g_ph_w0) { if (dsok) PDBL(w, 0x28) = g_ph_ds0; if (g_ph_reset) PDBL(w, 0x58) = g_ph_t0; }
         g_ph_was = 0; g_ph_dsp = 10; g_ph_gsp = 0; g_ph_hide = 0;
     }
+    if (g_netlock) { g_ph_w0 = 0; g_ph_dsp = 10; g_ph_gsp = 0; g_tl_day = 0; }   /* v1.26: nothing held, nothing restored: the game's own values stay */
     if (g_tl_on && g_tl_day && g_photo && w) {   /* v1.20/v1.22: the mod moves the time of day (one game day per tl_dayd real seconds) */
         g_ph_dsp = 0; g_ph_hold = g_tl_gt0 + (double)(now - g_tl_t0) / 1000.0 * 86400.0 / tl_dayd[g_tl_dd]; PDBL(w, 0x58) = g_ph_hold;
     }
@@ -3327,19 +3845,24 @@ static int __stdcall gfx_photo_panel(ES_UI *u, void *user)
     es_lang(u->en);
     scpy(g_ph_title, TR("FOTOMODUS", "PHOTO MODE"));
     {   /* v1.10: tabs, so the fixed panel height stays small */
-        static const char *const tn[5] = { "SZENE", "FARBE", "TILT-SHIFT", "EFFEKTE", "ZEITRAFFER" }, *const te[5] = { "SCENE", "COLOR", "TILT-SHIFT", "EFFECTS", "TIME-LAPSE" };
-        static const char *const hn[5] = { "TAGESZEIT UND SPIELTEMPO", "FARBKORREKTUR, WEICHZEICHNER, FARBSTIL", "MINIATUR-EFFEKT: SCHARFER STREIFEN, DARUEBER UND DARUNTER UNSCHARF",
-                                           "LEUCHTEN, FARBSAUM, FILMKORN, BILDFORMAT", "BILDFOLGE ALS GIF ODER MP4 AUFNEHMEN" };
-        static const char *const he[5] = { "TIME OF DAY AND GAME SPEED", "COLOR CORRECTION, SOFT FOCUS, COLOR STYLE", "MINIATURE EFFECT: SHARP BAND, BLURRED ABOVE AND BELOW",
-                                           "GLOW, COLOR FRINGE, FILM GRAIN, FRAME FORMAT", "RECORD A FRAME SEQUENCE AS GIF OR MP4" };
-        g_ph_tab = u->tabs(u, u->en ? te : tn, u->en ? he : hn, 5, g_ph_tab);
-        if (g_ph_tab < 0 || g_ph_tab > 4) g_ph_tab = 0;
+        static const char *const tn[6] = { "SZENE", "FARBE", "TILT-SHIFT", "EFFEKTE", "ZEITRAFFER", "FAHRT" }, *const te[6] = { "SCENE", "COLOR", "TILT-SHIFT", "EFFECTS", "TIME-LAPSE", "PATH" };
+        static const char *const hn[6] = { "TAGESZEIT, SPIELTEMPO, KAMERA UND REGENBOGEN", "FARBKORREKTUR, WEICHZEICHNER, FARBSTIL", "MINIATUR-EFFEKT: SCHARFER STREIFEN, DARUEBER UND DARUNTER UNSCHARF",
+                                           "LEUCHTEN, FARBSAUM, FILMKORN, BILDFORMAT", "BILDFOLGE ALS GIF ODER MP4 AUFNEHMEN", "KAMERAFAHRT DURCH GESETZTE PUNKTE ODER IM KREIS UM DEN DRACHEN" };
+        static const char *const he[6] = { "TIME OF DAY, GAME SPEED, CAMERA AND RAINBOW", "COLOR CORRECTION, SOFT FOCUS, COLOR STYLE", "MINIATURE EFFECT: SHARP BAND, BLURRED ABOVE AND BELOW",
+                                           "GLOW, COLOR FRINGE, FILM GRAIN, FRAME FORMAT", "RECORD A FRAME SEQUENCE AS GIF OR MP4", "CAMERA MOVES THROUGH POINTS YOU SET OR IN A CIRCLE AROUND THE DRAGON" };
+        g_ph_tab = u->tabs(u, u->en ? te : tn, u->en ? he : hn, 6, g_ph_tab);
+        if (g_ph_tab < 0 || g_ph_tab > 5) g_ph_tab = 0;
     }
 #define PHHELP(de, en) if (u->tooltip && u->mouse && u->hit(u, u->x, y0, u->w, u->y - y0)) u->tooltip(u, TR(de, en));
+/* v1.26: shown instead of the clock and speed rows in a network game (g_netlock) */
+#define PHNET { y0 = u->y; u->line(u, TR("NETZSPIEL: UHR UND TEMPO GESPERRT", "NETWORK GAME: CLOCK, SPEED LOCKED"), 0xFFFFC040); \
+    PHHELP("UHRZEIT UND SPIELTEMPO GELTEN NUR AUF DIESEM PC, DIE WELTEN DER SPIELER WUERDEN AUSEINANDERLAUFEN. KAMERA, FARBEN, EFFEKTE UND AUFNAHME GEHEN WEITER.", \
+           "TIME OF DAY AND GAME SPEED CHANGE ON THIS PC ONLY AND WOULD SPLIT THE WORLDS OF THE PLAYERS. CAMERA, COLORS, EFFECTS AND RECORDING STILL WORK.") }
 #define PHCC(var, bit, fde, fen, val, n) wsprintfA(l, TR(fde, fen), (val)); y0 = u->y; i = u->slider(u, l, var, n); if (i != var) { var = i; g_ph_save |= bit; }
   if (g_ph_tab == 0) {
     u->section(u, TR("TAGESZEIT", "TIME OF DAY"));
-    if ((w = ph_app(0xA8, 0x68))) {
+    if (g_netlock) PHNET   /* v1.26 */
+    else if ((w = ph_app(0xA8, 0x68))) {
         double t = PDBL(w, 0x58); int day = (int)(t / 86400.0), sec = (int)(t - (double)day * 86400.0);
         wsprintfA(l, TR("UHRZEIT %02d:%02d", "TIME %02d:%02d"), sec / 3600, sec / 60 % 60);
         k = sec / 1800; i = u->slider(u, l, k, 48);
@@ -3352,6 +3875,7 @@ static int __stdcall gfx_photo_panel(ES_UI *u, void *user)
         if (i != k && !g_tl_on) g_ph_dsp = ph_dsp[i];
         g_ph_reset = u->toggle(u, TR("UHRZEIT DANACH ZURUECK", "RESTORE TIME AFTERWARDS"), g_ph_reset);
     } else u->line(u, TR("NUR IM SPIEL", "IN GAME ONLY"), 0xFF909090);
+    if (!g_netlock) {   /* v1.26 */
     u->section(u, TR("SPIELTEMPO", "GAME SPEED"));
     for (k = 0, i = 0; i < NSP; i++) if (sp[i] == g_ph_gsp) k = i;
     if (g_ph_gsp < 0) scpy(l, TR("TEMPO: 0 % (STOP)", "SPEED: 0 % (FROZEN)"));
@@ -3359,6 +3883,7 @@ static int __stdcall gfx_photo_panel(ES_UI *u, void *user)
     else scpy(l, TR("TEMPO: WIE IM SPIEL", "SPEED: AS IN GAME"));
     i = u->slider(u, l, k, NSP);
     if (i != k) g_ph_gsp = sp[i];
+    }
     u->section(u, TR("KAMERA", "CAMERA"));   /* v1.17 */
     PHCC(g_ph_fov, 16384, "SICHTFELD (FOV): %d %%", "FIELD OF VIEW: %d %%", ph_fovp[g_ph_fov], NPHFOV)
     PHHELP("SICHTFELD NUR IM FOTOMODUS: KLEIN = ENGER AUSSCHNITT, GROSS = WEITWINKEL (STARKE PERSPEKTIVE). 100 % = WIE IM SPIEL OHNE FOV-REGLER.",
@@ -3369,6 +3894,11 @@ static int __stdcall gfx_photo_panel(ES_UI *u, void *user)
            "MAGNIFIES LIKE A TELE LENS (X1 = OFF). FROM A DISTANCE WITH ZOOM THE PERSPECTIVE LOOKS FLATTER - GOOD FOR DRAGON PORTRAITS.")
     if (g_ph_fov != 6 || g_ph_zoom) { y0 = u->y; if (u->button(u, TR("KAMERA ZURUECKSETZEN", "RESET CAMERA"))) { g_ph_fov = 6; g_ph_zoom = 0; g_ph_save |= 16384 | 32768; } }
     if (!cfg.horplus) u->line(u, TR("BRAUCHT BREITBILD-KORREKTUR (HOR+) AN", "NEEDS WIDESCREEN FIX (HOR+) ON"), 0xFFFF8060);
+    u->section(u, TR("HIMMEL", "SKY"));   /* v1.27 */
+    if (!g_rb) scpy(l, TR("REGENBOGEN: AUS", "RAINBOW: OFF")); else wsprintfA(l, TR("REGENBOGEN: %d %%", "RAINBOW: %d %%"), rb_pct[g_rb]);
+    y0 = u->y; g_rb = u->slider(u, l, g_rb, NRB);
+    PHHELP("DER REGENBOGEN DES SPIELS. ER STEHT IMMER GEGENUEBER DER SONNE - KAMERA MIT DER SONNE IM RUECKEN AUSRICHTEN. 7 % = SO BLASS WIE IM SPIEL. BLEIBT, BIS DIE FREE CAM ENDET. BRAUCHT DEN HIMMEL AN (GRAFIK-EINSTELLUNGEN).",
+           "THE GAME'S OWN RAINBOW. IT IS ALWAYS OPPOSITE THE SUN - TURN THE CAMERA SO THAT THE SUN IS BEHIND YOU. 7 % = AS FAINT AS IN THE GAME. STAYS UNTIL FREE CAM ENDS. NEEDS THE SKY ON (GRAPHICS SETTINGS).")
   } else if (g_ph_tab == 1) {
     u->section(u, TR("FARBKORREKTUR", "COLOR CORRECTION"));
     i = u->toggle(u, TR("FARBKORREKTUR", "COLOR CORRECTION"), g_cc_on);
@@ -3455,6 +3985,7 @@ static int __stdcall gfx_photo_panel(ES_UI *u, void *user)
         if (g_ph_save & 8192) save_ini_int("Photo", "Format", g_ph_bars);
         if (g_ph_save & 16384) save_ini_int("Photo", "Fov", ph_fovp[g_ph_fov]);   /* v1.17 */
         if (g_ph_save & 32768) save_ini_int("Photo", "Zoom", ph_zoom10[g_ph_zoom]);
+        if (g_ph_save & 65536) { save_ini_int("CamPath", "Mode", g_cp_mode); save_ini_int("CamPath", "Seconds", cp_durs[g_cp_du]); }   /* v1.27 */
         g_ph_save = 0;
     }
   if (g_ph_tab == 4) {
@@ -3473,7 +4004,15 @@ static int __stdcall gfx_photo_panel(ES_UI *u, void *user)
         if (f10 >= 10) wsprintfA(l, TR("= %d.%d-FACH SCHNELLER ALS ECHT", "= %d.%dX FASTER THAN REAL"), f10 / 10, f10 % 10);
         else scpy(l, TR("= ZEITLUPE (VIDEO LAENGER)", "= SLOW MOTION (VIDEO LONGER)"));
         u->line(u, l, 0xFF90C0FF);
+        y0 = u->y; i = u->toggle(u, TR("MIT KAMERAFAHRT", "WITH CAMERA PATH"), g_cp_tl);   /* v1.27 */
+        if (i != g_cp_tl) { g_cp_tl = i; save_ini_int("CamPath", "WithTimelapse", i); }
+        PHHELP("DIE KAMERAFAHRT AUS DEM REITER FAHRT LAEUFT WAEHREND DER AUFNAHME MIT UND DAUERT GENAU SO LANGE. OHNE GESETZTE PUNKTE BLEIBT DIE KAMERA STEHEN.",
+               "THE CAMERA PATH OF THE PATH TAB RUNS DURING THE RECORDING AND TAKES EXACTLY AS LONG. WITHOUT POINTS THE CAMERA STAYS WHERE IT IS.")
 
+        if (g_netlock) {   /* v1.26 */
+            u->section(u, TR("2./3. TAGESZEIT UND SPIEL", "2./3. TIME OF DAY AND GAME"));
+            PHNET
+        } else {
         u->section(u, TR("2. TAGESZEIT", "2. TIME OF DAY"));
         if (!g_tl_st) scpy(l, TR("STARTZEIT: AKTUELLE UHRZEIT", "START TIME: CURRENT TIME")); else wsprintfA(l, TR("STARTZEIT: %02d:%02d UHR", "START TIME: %02d:%02d"), (g_tl_st - 1) / 2, (g_tl_st - 1) % 2 * 30);
         y0 = u->y; g_tl_st = u->slider(u, l, g_tl_st, 49);
@@ -3509,6 +4048,7 @@ static int __stdcall gfx_photo_panel(ES_UI *u, void *user)
         if (i != k) g_ph_gsp = sp[i];
         PHHELP("WIE SCHNELL SICH FIGUREN, WASSER UND WOLKEN BEWEGEN. HAT MIT DER UHRZEIT NICHTS ZU TUN. GILT AUCH IM REITER SZENE.",
                "HOW FAST CHARACTERS, WATER AND CLOUDS MOVE. NOT RELATED TO THE CLOCK. SAME AS IN THE SCENE TAB.")
+        }
 
         u->section(u, TR("4. DATEI", "4. FILE"));
         wsprintfA(l, TR("FORMAT: %s", "FORMAT: %s"), tl_fmt[g_tl_fi].name);   /* v1.09 */
@@ -3535,8 +4075,46 @@ static int __stdcall gfx_photo_panel(ES_UI *u, void *user)
         if (u->button(u, TR("ZEITRAFFER BEENDEN + SPEICHERN", "STOP + SAVE TIME-LAPSE"))) tl_finish();
     }
   }
+  if (g_ph_tab == 5) {   /* v1.27: camera path */
+    static const char *const mn[2][3] = { { "DURCH DIE PUNKTE", "KREIS UM DRACHEN LINKS", "KREIS UM DRACHEN RECHTS" }, { "THROUGH THE POINTS", "CIRCLE DRAGON LEFT", "CIRCLE DRAGON RIGHT" } };
+    char kn[24];
+    u->section(u, TR("KAMERAFAHRT", "CAMERA PATH"));
+    if (g_cp_on) {
+        wsprintfA(l, TR("FAHRT LAEUFT: %d VON %d S", "RUNNING: %d OF %d S"), (int)(g_cp_el / 1000), (int)(g_cp_ms / 1000)); u->line(u, l, 0xFFFF7040);
+        if (u->button(u, TR("FAHRT BEENDEN (ENTER)", "STOP (ENTER)"))) cp_stop();
+    } else {
+        wsprintfA(l, TR("ART: %s", "KIND: %s"), mn[u->en ? 1 : 0][g_cp_mode]);
+        y0 = u->y; i = u->slider(u, l, g_cp_mode, 3); if (i != g_cp_mode) { g_cp_mode = i; g_ph_save |= 65536; }
+        PHHELP("DURCH DIE PUNKTE: WEICHE FAHRT DURCH DIE UNTEN GESETZTEN KAMERAPUNKTE. KREIS: EINMAL UM DEN DRACHEN HERUM, ABSTAND UND HOEHE WIE DIE KAMERA GERADE STEHT.",
+               "THROUGH THE POINTS: SMOOTH MOVE THROUGH THE CAMERA POINTS SET BELOW. CIRCLE: ONCE AROUND THE DRAGON, DISTANCE AND HEIGHT AS THE CAMERA IS NOW.")
+        k = cp_durs[g_cp_du];
+        if (k < 60) wsprintfA(l, TR("DAUER: %d S", "DURATION: %d S"), k); else wsprintfA(l, TR("DAUER: %d:%02d MIN", "DURATION: %d:%02d MIN"), k / 60, k % 60);
+        y0 = u->y; i = u->slider(u, l, g_cp_du, NCPD); if (i != g_cp_du) { g_cp_du = i; g_ph_save |= 65536; }
+        PHHELP("WIE LANGE EINE FAHRT DAUERT. MIT ZEITRAFFER GILT STATTDESSEN DIE AUFNAHMEDAUER.", "HOW LONG ONE RUN TAKES. WITH A TIME-LAPSE THE RECORDING TIME APPLIES INSTEAD.")
+        y0 = u->y; i = u->toggle(u, TR("ENDLOS WIEDERHOLEN", "REPEAT ENDLESSLY"), g_cp_loop); if (i != g_cp_loop) { g_cp_loop = i; save_ini_int("CamPath", "Loop", i); }
+        PHHELP("FAEHRT VOM LETZTEN PUNKT WIEDER ZUM ERSTEN UND IMMER WEITER, BIS DU ENTER DRUECKST.", "RETURNS FROM THE LAST POINT TO THE FIRST AND GOES ON UNTIL YOU PRESS ENTER.")
+        y0 = u->y; i = u->toggle(u, TR("WEICH ANFAHREN + BREMSEN", "SOFT START AND STOP"), g_cp_ease); if (i != g_cp_ease) { g_cp_ease = i; save_ini_int("CamPath", "Soft", i); }
+        PHHELP("DIE KAMERA WIRD AM ANFANG LANGSAM SCHNELLER UND AM ENDE LANGSAM LANGSAMER. NICHT BEI ENDLOS.", "THE CAMERA SPEEDS UP SLOWLY AT THE START AND SLOWS DOWN AT THE END. NOT WITH REPEAT.")
+        if (!g_cp_mode) {
+            vk_name(g_cp_key, kn, sizeof(kn));
+            wsprintfA(l, TR("PUNKTE: %d VON %d", "POINTS: %d OF %d"), g_cpn, CPMAX); u->section(u, l);
+            wsprintfA(l, TR("PUNKT HIER SETZEN (%s)", "SET POINT HERE (%s)"), kn);
+            y0 = u->y; if (u->button(u, l)) cp_add();
+            PHHELP("MERKT SICH ORT UND BLICKRICHTUNG DER KAMERA. AM EINFACHSTEN IN DER FREE CAM: HINFLIEGEN, TASTE DRUECKEN, WEITERFLIEGEN. GILT FUER DIE KARTE, AUF DER DU BIST, UND BLEIBT IN DER INI.",
+                   "REMEMBERS PLACE AND VIEW OF THE CAMERA. EASIEST IN FREE CAM: FLY THERE, PRESS THE KEY, FLY ON. BELONGS TO THE MAP YOU ARE ON AND STAYS IN THE INI.")
+            if (g_cpn && u->button(u, TR("LETZTEN PUNKT LOESCHEN", "REMOVE LAST POINT"))) cp_del(0);
+            if (g_cpn && u->button(u, TR("ALLE PUNKTE LOESCHEN", "REMOVE ALL POINTS"))) cp_del(1);
+        }
+        u->gap(u);
+        if (!g_cp_mode && g_cpn < 2) u->line(u, TR("MINDESTENS 2 PUNKTE NOETIG", "AT LEAST 2 POINTS NEEDED"), 0xFFFF8060);
+        else { y0 = u->y; if (u->button(u, TR("FAHRT STARTEN (ENTER)", "START (ENTER)"))) cp_start(0);
+            PHHELP("DIESES FENSTER VERSCHWINDET WAEHREND DER FAHRT. ENTER STARTET UND BEENDET SIE AUCH DIREKT IN DER FREE CAM. FUER EIN VIDEO: REITER ZEITRAFFER, MIT KAMERAFAHRT.",
+                   "THIS WINDOW DISAPPEARS DURING THE RUN. ENTER ALSO STARTS AND STOPS IT DIRECTLY IN FREE CAM. FOR A VIDEO: TIME-LAPSE TAB, WITH CAMERA PATH.") }
+    }
+  }
+#undef PHNET
 #undef PHHELP
-    es_fixh(u, 1, "PhotoRows2");   /* v1.09; v1.10 new key (tabs, smaller) */
+    es_fixh(u, 1, "PhotoRows2");  /* v1.09; v1.10 new key (tabs, smaller) */
     u->footer(u, TR("NUR IM FOTOMODUS AKTIV. X BLENDET AUS.", "ACTIVE IN PHOTO MODE ONLY. X HIDES."), 0);
     return ESP_SHOW | ESP_MOUSE;
 }
@@ -3649,7 +4227,7 @@ static void fc_set(int on)
         g_fc = 1; g_fct = GetTickCount(); g_fchud = 400; logw("Free Cam an");
     } else if (!on && g_fc) {
         if (c && c == g_fccam) { c[0x662] = (BYTE)g_fcfree; c[0x660] = (BYTE)g_fccol; }
-        g_fc = 0; g_fccam = 0; g_fchud = 0; g_photo = 0; logw("Free Cam aus");
+        g_fc = 0; g_fccam = 0; g_fchud = 0; g_photo = 0; g_cp_on = 0; logw("Free Cam aus");
     }
 }
 /* v0.82: position memory. [FreeCam] Pos1..Pos3 = "x y z yaw pitch" as integers (pos * 100, angles * 100000),
@@ -3687,21 +4265,150 @@ static void fc_slot_load(int slot)
     int v[5], i;
     if (!fc_slot_read(slot, v)) { g_fcmsg = TR("POSITION IST LEER", "POSITION IS EMPTY"); g_fcmsgt = 120; return; }
     if (!g_fc) fc_set(1);   /* turns Free Cam on (in game only) */
-    if (!g_fc) return;
+    if (!g_fc || g_cp_on) return;
     for (i = 0; i < 3; i++) g_fcp[i] = (float)v[i] / 100.0f;
     g_fcyaw = (float)v[3] / 100000.0f; g_fcpit = (float)v[4] / 100000.0f;
     g_fchud = 0; g_fcmsg = TR("POSITION GELADEN", "POSITION LOADED"); g_fcmsgt = 120;
 }
 static int fc_k(int vk) { return (GetAsyncKeyState(vk) & 0x8000) != 0; }
+
+/* ---- v1.27: camera path: the free cam moves by itself, either smoothly through up to 12 points (cubic Hermite curve, time in proportion to
+   distance and turning) or in a circle around the dragon. cp_step writes g_fcp/g_fcyaw/g_fcpit every frame (photo mode is on meanwhile, so
+   HUD and input rest). Points: [CamPath] P1..P12, same format as [FreeCam] Pos1. Free cam keys: P = set point, Backspace = remove, Enter = run/stop. ---- */
+static float g_cp_c[5], g_cp_m[3]; static int g_cp_tlrun, g_cp_fc, g_cp_hide0; static char g_cpmsg[64];   /* circle: radius, height, angle, yaw and pitch offset; centre */
+static void cp_say(const char *s) { scpy(g_cpmsg, s); g_fcmsg = g_cpmsg; g_fcmsgt = 120; }
+static float cp_wrap(float a) { while (a > 3.14159265f) a -= 6.2831853f; while (a < -3.14159265f) a += 6.2831853f; return a; }
+static void cp_load(void)
+{
+    char key[8], buf[96]; int v[5], i, k, n = GetPrivateProfileIntA("CamPath", "Points", 0, g_ini), d = GetPrivateProfileIntA("CamPath", "Seconds", 30, g_ini);
+    g_cp_mode = GetPrivateProfileIntA("CamPath", "Mode", 0, g_ini); if (g_cp_mode < 0 || g_cp_mode > 2) g_cp_mode = 0;
+    for (i = 0; i < NCPD; i++) if (cp_durs[i] == d) g_cp_du = i;
+    g_cp_loop = GetPrivateProfileIntA("CamPath", "Loop", 0, g_ini) ? 1 : 0; g_cp_ease = GetPrivateProfileIntA("CamPath", "Soft", 1, g_ini) ? 1 : 0;
+    g_cp_tl = GetPrivateProfileIntA("CamPath", "WithTimelapse", 1, g_ini) ? 1 : 0; g_cp_key = GetPrivateProfileIntA("CamPath", "PointKey", 0x50 /*P*/, g_ini);
+    for (g_cpn = 0; g_cpn < n && g_cpn < CPMAX; g_cpn++) {
+        const char *p = buf;
+        wsprintfA(key, "P%d", g_cpn + 1); GetPrivateProfileStringA("CamPath", key, "", buf, sizeof(buf), g_ini);
+        for (i = 0; i < 5 && p; i++) p = fc_num(p, &v[i]);
+        if (!p) break;
+        for (k = 0; k < 5; k++) g_cp[g_cpn][k] = (float)v[k] / (k < 3 ? 100.0f : 100000.0f);
+    }
+}
+static void cp_add(void)
+{
+    char key[8], buf[96]; float *p;
+    if (g_cp_on) return;
+    if (!g_fc) { cp_say(TR("ERST FREE CAM EINSCHALTEN", "TURN ON FREE CAM FIRST")); return; }
+    if (g_cpn >= CPMAX) { cp_say(TR("KAMERAFAHRT: ALLE PUNKTE BELEGT", "CAMERA PATH: ALL POINTS USED")); return; }
+    p = g_cp[g_cpn++]; p[0] = g_fcp[0]; p[1] = g_fcp[1]; p[2] = g_fcp[2]; p[3] = g_fcyaw; p[4] = g_fcpit;
+    wsprintfA(key, "P%d", g_cpn);
+    wsprintfA(buf, "%d %d %d %d %d", (int)(p[0] * 100.0f), (int)(p[1] * 100.0f), (int)(p[2] * 100.0f), (int)(p[3] * 100000.0f), (int)(p[4] * 100000.0f));
+    WritePrivateProfileStringA("CamPath", key, buf, g_ini); save_ini_int("CamPath", "Points", g_cpn);
+    wsprintfA(buf, TR("KAMERAFAHRT: PUNKT %d GESETZT", "CAMERA PATH: POINT %d SET"), g_cpn); cp_say(buf);
+}
+static void cp_del(int all)
+{
+    char key[8], buf[64];
+    if (g_cp_on || !g_cpn) return;
+    do { wsprintfA(key, "P%d", g_cpn); WritePrivateProfileStringA("CamPath", key, 0, g_ini); g_cpn--; } while (all && g_cpn);
+    save_ini_int("CamPath", "Points", g_cpn);
+    wsprintfA(buf, TR("KAMERAFAHRT: NOCH %d PUNKTE", "CAMERA PATH: %d POINTS LEFT"), g_cpn); cp_say(buf);
+}
+static void cp_start(DWORD ms)   /* ms = 0: duration of the slider, else running with the time-lapse */
+{
+    float pp[3];
+    if (g_cp_on) return;
+    if (!g_fc || !player_pos(pp)) { cp_say(TR("ERST FREE CAM EINSCHALTEN", "TURN ON FREE CAM FIRST")); return; }
+    if (!g_cp_mode && g_cpn < 2) { cp_say(TR("KAMERAFAHRT: ERST 2 PUNKTE SETZEN", "CAMERA PATH: SET 2 POINTS FIRST")); return; }
+    if (g_cp_mode) {
+        float dx = g_fcp[0] - pp[0], dy = g_fcp[1] - pp[1], r = fsqrt(dx * dx + dy * dy);
+        if (r < 5.0f) { r = 5.0f; dx = -fc_cos(g_fcyaw); dy = -fc_sin(g_fcyaw); }   /* camera above the dragon */
+        g_cp_c[0] = r; g_cp_c[1] = g_fcp[2] - pp[2]; g_cp_c[2] = fc_atan2(dy, dx);
+        g_cp_c[3] = cp_wrap(g_fcyaw - fc_atan2(-dy, -dx)); g_cp_c[4] = g_fcpit - fc_atan2(-g_cp_c[1], r);
+        if (g_cp_c[3] > 0.6f || g_cp_c[3] < -0.6f || g_cp_c[4] > 0.6f || g_cp_c[4] < -0.6f) g_cp_c[3] = g_cp_c[4] = 0;   /* dragon not in view: aim at it */
+        memcpy(g_cp_m, pp, 12);
+    }
+    g_cp_ms = ms ? ms : (DWORD)cp_durs[g_cp_du] * 1000; g_cp_el = 0; g_cp_tlrun = ms != 0;
+    g_cp_fc = !g_photo; g_cp_hide0 = g_ph_hide; g_photo = 1; if (!ms) g_ph_hide = 1;   /* clean picture: photo mode, panel hidden */
+    g_cp_on = g_cp_mode ? 2 : 1; g_fchud = 0; g_fcmsgt = 0;
+    logw(g_cp_mode ? "Kamerafahrt: Kreis gestartet" : "Kamerafahrt gestartet");
+}
+static void cp_stop(void)
+{
+    if (!g_cp_on) return;
+    g_cp_on = 0; g_ph_hide = g_cp_hide0; if (g_cp_fc) g_photo = 0;
+    logw("Kamerafahrt beendet");
+}
+static float cp_soft(float t)   /* constant speed with ramps of 15 % at both ends, 0..1 -> 0..1 */
+{
+    const float r = 0.15f, v = 1.0f / (1.0f - 0.15f);
+    if (t < r) return v * t * t / (2 * r);
+    if (t > 1 - r) { t = 1 - t; return 1 - v * t * t / (2 * r); }
+    return v * (t - r * 0.5f);
+}
+static void cp_path(float t)   /* t = 0..1 over the whole path */
+{
+    float p[CPMAX + 1][5], d[CPMAX][5], w[CPMAX], o[5], sum = 0, u, u2, u3; int n = g_cpn, ns = g_cp_loop ? n : n - 1, i, k, a, b;
+    for (i = 0; i <= ns; i++) for (k = 0; k < 5; k++) p[i][k] = g_cp[i % n][k];
+    for (i = 1; i <= ns; i++) p[i][3] = p[i - 1][3] + cp_wrap(p[i][3] - p[i - 1][3]);   /* turn the shorter way */
+    for (i = 0; i < ns; i++) {
+        float q = 0, r;
+        for (k = 0; k < 3; k++) { r = p[i + 1][k] - p[i][k]; q += r * r; }
+        r = p[i + 1][3] - p[i][3]; u = p[i + 1][4] - p[i][4];
+        w[i] = fsqrt(q) + 40.0f * fsqrt(r * r + u * u) + 0.01f; sum += w[i];
+        for (k = 0; k < 5; k++) d[i][k] = (p[i + 1][k] - p[i][k]) / w[i];
+    }
+    t *= sum;
+    for (i = 0; i < ns - 1 && t > w[i]; i++) t -= w[i];
+    u = t / w[i]; if (u < 0) u = 0; if (u > 1) u = 1; u2 = u * u; u3 = u2 * u;
+    a = i > 0 ? i - 1 : g_cp_loop ? ns - 1 : -1; b = i < ns - 1 ? i + 1 : g_cp_loop ? 0 : -1;   /* neighbour segments */
+    for (k = 0; k < 5; k++) {
+        float m0 = a < 0 ? d[i][k] : (d[a][k] * w[i] + d[i][k] * w[a]) / (w[a] + w[i]), m1 = b < 0 ? d[i][k] : (d[i][k] * w[b] + d[b][k] * w[i]) / (w[i] + w[b]);
+        o[k] = (2 * u3 - 3 * u2 + 1) * p[i][k] + (u3 - 2 * u2 + u) * w[i] * m0 + (3 * u2 - 2 * u3) * p[i + 1][k] + (u3 - u2) * w[i] * m1;
+    }
+    g_fcp[0] = o[0]; g_fcp[1] = o[1]; g_fcp[2] = o[2]; g_fcyaw = cp_wrap(o[3]); g_fcpit = o[4] > 1.55f ? 1.55f : o[4] < -1.55f ? -1.55f : o[4];
+}
+static void cp_step(DWORD ms, const float *pp)   /* from fc_tick, every frame while running */
+{
+    float t; int end = 0, i;
+    if (!g_photo || (g_cp_tlrun && !g_tl_on)) { cp_stop(); return; }   /* photo key pressed, time-lapse finished */
+    if (g_cp_tlrun) g_cp_el = GetTickCount() - g_tl_t0; else if (!g_es_hub) g_cp_el += ms;   /* rests while the hub is open */
+    if (g_cp_el >= g_cp_ms) { if (g_cp_loop && !g_cp_tlrun) g_cp_el %= g_cp_ms; else { g_cp_el = g_cp_ms; end = !g_cp_tlrun; } }
+    t = (float)((double)g_cp_el / (double)g_cp_ms);
+    if (g_cp_ease && !g_cp_loop) t = cp_soft(t);
+    if (g_cp_on == 1) { if (g_cpn < 2) { cp_stop(); return; } cp_path(t); }
+    else {
+        float k = (float)ms * 0.005f, a = g_cp_c[2] + (g_cp_mode == 2 ? 6.2831853f : -6.2831853f) * t, dx, dy;
+        if (k > 1) k = 1;
+        for (i = 0; i < 3; i++) g_cp_m[i] += (pp[i] - g_cp_m[i]) * k;   /* follows the dragon softly */
+        dx = g_cp_c[0] * fc_cos(a); dy = g_cp_c[0] * fc_sin(a);
+        g_fcp[0] = g_cp_m[0] + dx; g_fcp[1] = g_cp_m[1] + dy; g_fcp[2] = g_cp_m[2] + g_cp_c[1];
+        g_fcyaw = cp_wrap(fc_atan2(-dy, -dx) + g_cp_c[3]); g_fcpit = fc_atan2(-g_cp_c[1], g_cp_c[0]) + g_cp_c[4];
+        if (g_fcpit > 1.55f) g_fcpit = 1.55f; if (g_fcpit < -1.55f) g_fcpit = -1.55f;
+    }
+    if (end) cp_stop();
+}
+static void cp_keys(int on)   /* free cam keys: set point, remove point, run/stop */
+{
+    static BYTE kd[3]; int i;
+    for (i = 0; i < 3; i++) {
+        int vk = i == 0 ? g_cp_key : i == 1 ? 0x08 : 0x0D, d = vk > 0 && fc_k(vk);
+        if (on && d && !kd[i] && vk != g_photokey && vk != g_fckey && vk != g_hudkey && vk != g_shotkey && vk != cfg.key) {
+            if (i == 0) cp_add(); else if (i == 1) cp_del(0); else if (g_cp_on) cp_stop(); else cp_start(0); }
+        kd[i] = (BYTE)d;
+    }
+}
 static void fc_tick(void)
 {
     BYTE *c; DWORD t = GetTickCount(), pid = 0; float dt = (float)(t - g_fct) / 1000.0f, cy, sy, cp, sp, f[3], mv[3] = { 0, 0, 0 }, sp2, pp[3]; int i, vi, fg;
+    DWORD ms = t - g_fct;
     if (g_fcmsgt > 0) g_fcmsgt--;
     if (!g_fc) return;
     g_fct = t; if (dt > 0.1f) dt = 0.1f; if (dt < 0) dt = 0;
     c = fc_cam();
     if (!c || c != g_fccam || !player_pos(pp)) { fc_set(0); return; }
     GetWindowThreadProcessId(GetForegroundWindow(), &pid); fg = pid == GetCurrentProcessId();
+    cp_keys(fg && !cfg.visible && !g_keycap && !g_es_hub);   /* v1.27 */
+    if (g_cp_on) cp_step(ms, pp);
     if ((g_photo || g_es_hub || g_mousemode) && g_mouse && (vi = vt_idx(g_mouse)) >= 0) {   /* v0.79: photo mode -> camera frozen, discard mouse movement; v1.06: also while EmberSight has the mouse (hub, trainer) */
         DIMOUSE ms; ((PFN_v)VT(g_mouse)[7])(g_mouse); g_divt[vi].st(g_mouse, sizeof(ms), &ms); }
     if (fg && !cfg.visible && !g_keycap && !g_photo && !g_es_hub && !g_mousemode) {
@@ -3728,7 +4435,14 @@ static void fc_tick(void)
 static void fc_hud(int s)   /* short hint at the top (menu closed) */
 {
     char l[112]; int w, n;
-    if (g_fc && g_fchud > 0 && g_fchelp) { if (!g_fckeyname[0]) vk_name(g_fckey, g_fckeyname, sizeof(g_fckeyname));
+    if (g_fc && g_fchud > 0 && g_fchelp && !(g_fcmsgt > 0 && g_fcmsg)) {   /* v1.27: second line, camera path */
+        char k[24]; vk_name(g_cp_key, k, sizeof(k));
+        wsprintfA(l, TR("KAMERAFAHRT  %s: PUNKT SETZEN (%d)  RUECKTASTE: LOESCHEN  ENTER: START", "CAMERA PATH  %s: SET POINT (%d)  BACKSPACE: REMOVE  ENTER: RUN"), k, g_cpn);
+        w = slen(l) * 6 * s + 8 * s; rect((float)((g_bbw - w) / 2), (float)(18 * s), (float)w, (float)(12 * s), 0xA0000000);
+        text((g_bbw - w) / 2 + 4 * s, 20 * s, l, 0xFFC0C0C0);
+    }
+    if (g_fcmsgt > 0 && g_fcmsg == g_cpmsg) wsprintfA(l, "%s", g_fcmsg);   /* v1.27: message of the camera path before the hint */
+    else if (g_fc && g_fchud > 0 && g_fchelp) { if (!g_fckeyname[0]) vk_name(g_fckey, g_fckeyname, sizeof(g_fckeyname));
         wsprintfA(l, TR("FREE CAM  WASD/QE/MAUS  SHIFT x4  RAD: TEMPO %d  %s: ENDE", "FREE CAM  WASD/QE/MOUSE  SHIFT x4  WHEEL: SPEED %d  %s: EXIT"), (int)g_fcspd, g_fckeyname); }
     else if (g_fcmsgt > 0 && g_fcmsg) wsprintfA(l, "%s", g_fcmsg);
     else return;
@@ -4449,6 +5163,7 @@ static void draw_overlay(void *dev, int mid)   /* mid = 1: only the minimap part
     g_dev = dev;
     if (!mid) { if (FX_WANT()) fx_copy(dev); else g_fx_ok = 0; }   /* v1.07: copy the image before the overlay scene */
     if (!mid && ((PFN_v)VT(dev)[D_BeginScene])(dev) < 0) return;
+    fb_sync(dev); g_qs = 1;   /* v1.34 */
     g_in_overlay = 1; if (g_es_pass) g_es_pass(1);   /* v1.05 */
     vpok = o_GVP && o_SVP && o_GVP(dev, vpo) >= 0;
     if (vpok) { vpf[0] = vpf[1] = 0; vpf[2] = g_bbw; vpf[3] = g_bbh; ((float *)vpf)[4] = 0; ((float *)vpf)[5] = 1; o_SVP(dev, vpf); }
@@ -4502,6 +5217,7 @@ done:
     ((PFN_u)VT(dev)[D_SetVertexShader])(dev, vs);
     if (vpok) o_SVP(dev, vpo);
     g_in_overlay = 0; if (g_es_pass) g_es_pass(0);
+    fb_sync(dev); fb_unknown();
     if (mid) { if (o_SSS && g_ss_vb) o_SSS(dev, 0, g_ss_vb, g_ss_stride); return; }   /* v0.96: DrawPrimitiveUP reset stream 0 */
     if (g_fog_dirty) fog_apply(dev);   /* v0.60 */
     ((PFN_v)VT(dev)[D_EndScene])(dev);
@@ -4612,18 +5328,40 @@ static void iat_hooks(void)
     logw("IAT-Hooks Sleep/WaitForSingleObject aktiv (Messung)");
 }
 static void prof_on_present(void); static volatile int g_prof_on, g_fs_mark, g_auto_dump;
+/* v1.31: what makes about every 8th frame slow? Section times of slow frames (0) and of the normal frames next to them (1) */
+static double g_ftm[2][6], g_ftd[2][3]; static DWORD g_ftn[2], g_ftgap[32], g_ftms[32], g_ftmod[8]; static LONGLONG g_ftfirst;
+static void ft_first(void) { g_ftfirst = qpc_now(); }
+static void ft_frame(int c, LONGLONG prev, LONGLONG tin, LONGLONG tov, LONGLONG t0, LONGLONG t1, LONGLONG t2, int fc)
+{
+    static int gap; static LONGLONG last; LONGLONG f = g_ftfirst > prev && g_ftfirst < tin ? g_ftfirst : tin; double k = 1000.0 / (double)g_tf;
+    g_ftfirst = 0; gap++;
+    if (c < 0) return;
+    g_ftn[c]++;
+    g_ftm[c][0] += (double)(f - prev) * k; g_ftm[c][1] += (double)(tin - f) * k; g_ftm[c][2] += (double)(tov - tin) * k;
+    g_ftm[c][3] += (double)(t0 - tov) * k; g_ftm[c][4] += (double)(t1 - t0) * k; g_ftm[c][5] += (double)(t2 - t1) * k;
+    g_ftd[c][0] += g_st_draw; g_ftd[c][1] += g_st_prim; g_ftd[c][2] += g_st_lock;
+    if (!c) {
+        int ms = last ? (int)((double)(t2 - last) * k / 10.0) : 31;
+        g_ftgap[gap > 31 ? 31 : gap]++; g_ftms[ms > 31 ? 31 : ms]++; g_ftmod[fc & 7]++; gap = 0; last = t2;
+    }
+}
 static HRESULT WINAPI hk_Present(void *dev, const void *a, const void *b, HWND w, const void *r)
 {
-    static int fc;
+    static int fc; LONGLONG tin = qpc_now(), tov;   /* v1.31: section times for the auto profile */
+    fb_sync(dev); g_qs = 1; fb_ibk = 0;   /* v1.34 */
     fps_tick(); prof_on_present(); land_update(); stat_tick();   /* v0.64, v0.68 */
     memcpy(g_shc_seen, g_shc_cnt, sizeof(g_shc_seen)); memset(g_shc_cnt, 0, sizeof(g_shc_cnt));   /* v0.94 */
     if ((++fc & 63) == 0) window_fix();
     if ((fc & 7) == 0) mouse_catch();
     poll_keys();
     es_poll();   /* v1.02: overlay mouse and language from EmberSight */
+    g_af_cur = -1;   /* v1.29: set again once per frame */
+    if (g_af_dirty) af_apply(dev);   /* v1.27 */
     fc_tick();   /* v0.59 */
     ph_tick();   /* v1.06: photo mode time of day / game speed */
+    rb_tick();   /* v1.27: rainbow */
     if (g_capturing) { g_capturing = 0; cap_flush(); }
+    tov = qpc_now();
     if (g_shot > 0 || g_tl_due || cfg.visible || cfg.info || g_ftg_on || g_stat_on || g_cc_on || (g_fc && g_fchud > 0 && g_fchelp) || g_fcmsgt > 0 || (cfg.menubars && g_menu_a > 0.5f) || (g_mm_seen && g_mm_on && (g_mm_frame || g_mm_kontur || g_mm_koord)) || g_es_render) draw_overlay(dev, 0);   /* v1.02: every frame with EmberSight */
     g_mm_mid = 0;   /* v0.96 */
     g_mm_seen = 0; g_mm_act = 0;
@@ -4659,7 +5397,9 @@ static HRESULT WINAPI hk_Present(void *dev, const void *a, const void *b, HWND w
             }
             if (!slow) avg = avg * 0.98 + ft * 0.02;
             if (!g_sh_act && tend && ft < 100.0) g_ftbase = g_ftbase * 0.95 + ft * 0.00005; g_sh_act = 0;
-            g_fs_mark = hitch ? 3 : slow ? 1 : 2;
+            if (tend) fb_frame(dev, ft, slow && !hitch);   /* v1.34 */
+            if (g_auto && tend) ft_frame(slow && !hitch ? 0 : !slow && ph_n ? 1 : -1, tend, tin, tov, t0, t1, t2, fc);   /* v1.31 */
+            g_fs_mark = hitch ? 3 : slow ? 1 : ph_n ? 4 : 2;   /* 4 = normal frame next to slow ones (v1.31) */
         }
         g_st_draw = g_st_prim = g_st_lock = g_st_lockb = g_st_copyb = g_st_tex = 0;
         g_st_bbl = g_st_sl_n = g_st_sl_us = g_st_sl_ra = g_st_sl_max = g_st_w_n = g_st_w_us = g_st_w_ra = g_st_w_max = 0;
@@ -4671,6 +5411,7 @@ static HRESULT WINAPI hk_Present(void *dev, const void *a, const void *b, HWND w
 static HRESULT WINAPI hk_Reset(void *dev, void *pp)
 {
     DWORD *p = (DWORD *)pp, ow = p ? p[0] : 0, oh = p ? p[1] : 0, orate = p ? p[11] : 0; HRESULT hr;
+    fb_n = 0; fb_unknown();   /* v1.34 */
     if (p && g_fs_force_win) { p[7] = 1; p[11] = 0; p[12] = 0; }   /* v0.70: fullscreen was not possible */
     if (g_scale_on && p && ow && oh) { g_gw = ow; g_gh = oh; g_sx = (float)cfg.res_w / ow; g_sy = (float)cfg.res_h / oh; p[0] = cfg.res_w; p[1] = cfg.res_h;
         if (!p[7]) p[11] = g_fs_rate > 0 ? (DWORD)g_fs_rate : 0; }
@@ -4679,6 +5420,7 @@ static HRESULT WINAPI hk_Reset(void *dev, void *pp)
     { char b[80]; int i, n = 0; for (i = 0; i < g_nvbs; i++) if (g_vbs[i].vb) n++; wsprintfA(b, "Reset hr=0x%08X (VB-Eintraege %d)", hr, n); logw(b); }
     if (g_scale_on && p && ow && oh) { p[0] = ow; p[1] = oh; if (!g_fs_force_win) p[11] = orate; }
     if (hr >= 0 && p) { g_bbw = g_scale_on ? cfg.res_w : ow; g_bbh = g_scale_on ? cfg.res_h : oh; window_fix(); grab_backbuffer(dev); }
+    if (hr >= 0) { int i; for (i = 0; i < 8; i++) g_af_req[i] = 1; g_af_dirty = 1; }   /* v1.27: Reset sets all states to their defaults */
     return hr;
 }
 
@@ -4797,8 +5539,11 @@ static DWORD g_pr_samples; static LONGLONG g_pr_t0; static DWORD g_prof_tid;
 #define FS_MAX 4096
 static DWORD g_fs[FS_MAX][4]; static volatile int g_fsn, g_fs_mark; static DWORD g_pr_slow, g_pr_nslow;   /* samples of the current frame */
 /* v25 auto profile: sample the main thread continuously, keep only slow frames (slot 0) and hitches (slot 1) */
-static PRE g_pa[PR_HASH]; static PRC g_pac[PR_CH]; static int g_auto; static HANDLE g_auto_th;
-static DWORD g_pa_fr[2], g_pa_smp[2];
+static PRE g_pa[PR_HASH]; static PRC g_pac[PR_CH]; static HANDLE g_auto_th;
+static DWORD g_pa_fr[3], g_pa_smp[3];
+/* v1.31: comparison slow / normal frames: g_pd slot 0 = slow, 1 = normal; kind 0 = EIP, 1 = every EXE return address on the stack */
+#define RS_MAX 24
+static PRE g_pd[2][PR_HASH]; static DWORD g_rs[RS_MAX], g_fsr[FS_MAX][RS_MAX]; static int g_rsn; static BYTE g_fsrn[FS_MAX];
 #define EXE_LO 0x401000
 #define EXE_HI 0x61A000
 static void pr_add_t(PRE *tab, DWORD key, int slot, int kind)
@@ -4854,7 +5599,7 @@ static int pr_take(HANDLE th, DWORD *eip_out, DWORD *r)   /* suspend thread brie
 {
     static __attribute__((aligned(16))) DWORD ctx[0x2CC / 4];
     DWORD eip, esp, mbi[7], top, a; int n = 0;
-    r[0] = r[1] = r[2] = 0;
+    r[0] = r[1] = r[2] = 0; g_rsn = 0;
     if (SuspendThread(th) == (DWORD)-1) return 0;
     ctx[0] = 0x10001; /* CONTEXT_CONTROL */
     if (!GetThreadContext(th, ctx)) { ResumeThread(th); return 0; }
@@ -4862,9 +5607,9 @@ static int pr_take(HANDLE th, DWORD *eip_out, DWORD *r)   /* suspend thread brie
     if (eip >= EXE_LO && eip < EXE_HI) r[n++] = eip;
     if (VirtualQuery((void *)esp, mbi, sizeof(mbi)) && mbi[4] == 0x1000 /*MEM_COMMIT*/) {
         top = mbi[0] + mbi[3];
-        for (a = esp & ~3u; a + 4 <= top && a < esp + 4096 && n < 3; a += 4) {
+        for (a = esp & ~3u; a + 4 <= top && a < esp + 4096 && (n < 3 || (g_auto && g_rsn < RS_MAX)); a += 4) {
             DWORD v = *(DWORD *)a;
-            if (is_retaddr(v)) r[n++] = v;
+            if (is_retaddr(v)) { if (n < 3) r[n++] = v; if (g_rsn < RS_MAX) g_rs[g_rsn++] = v; }
         }
     }
     ResumeThread(th);
@@ -4872,7 +5617,8 @@ static int pr_take(HANDLE th, DWORD *eip_out, DWORD *r)   /* suspend thread brie
 }
 static void fs_put(DWORD eip, const DWORD *r)
 {
-    if (g_fsn < FS_MAX) { g_fs[g_fsn][0] = eip; g_fs[g_fsn][1] = r[0]; g_fs[g_fsn][2] = r[1]; g_fs[g_fsn][3] = r[2]; g_fsn++; }
+    if (g_fsn < FS_MAX) { g_fs[g_fsn][0] = eip; g_fs[g_fsn][1] = r[0]; g_fs[g_fsn][2] = r[1]; g_fs[g_fsn][3] = r[2];
+                         memcpy(g_fsr[g_fsn], g_rs, sizeof(g_rs)); g_fsrn[g_fsn] = (BYTE)g_rsn; g_fsn++; }
 }
 static void pr_sample(void)
 {
@@ -4970,6 +5716,61 @@ static void pr_reset(void)
     for (i = 0; i < g_pr_nt; i++) g_pr_tot[i] = g_pr_exe[i] = 0;
     QueryPerformanceCounter(&g_pr_t0);
 }
+static void cmp_frame(int c)   /* v1.31: samples of a slow (0) / normal (1) frame for the comparison */
+{
+    int k, i, j, n = g_fsn;
+    for (k = 0; k < n; k++) {
+        pr_add_t(g_pd[c], g_fs[k][0] & ~15u, 0, 0);   /* 16-byte steps keep the table small */
+        for (i = 0; i < g_fsrn[k]; i++) { for (j = 0; j < i && g_fsr[k][j] != g_fsr[k][i]; j++) {} if (j == i) pr_add_t(g_pd[c], g_fsr[k][i], 0, 1); }
+    }
+    g_pa_fr[c ? 2 : 0] += c ? 1 : 0; g_pa_smp[c ? 2 : 0] += c ? n : 0;   /* slow ones are counted by auto_frame */
+}
+static DWORD pd_cnt(int c, DWORD key, int kind)
+{
+    DWORD h = (key * 2654435761u ^ (DWORD)kind * 7919u) & (PR_HASH - 1); int i;
+    for (i = 0; i < 64; i++, h = (h + 1) & (PR_HASH - 1)) { PRE *e = &g_pd[c][h]; if (!e->cnt) return 0; if (e->key == key && e->kind == kind) return e->cnt; }
+    return 0;
+}
+static int cmp_dump(char *buf, int len, int max)   /* v1.31 */
+{
+    static double df[PR_HASH]; static const char *sn[6] = { "Logik (Present-Ende bis 1. Zeichnen)", "Zeichnen (bis Present-Aufruf)", "Mod-Takt im Present", "Overlay", "FPS-Limit", "Present" };
+    char nm[128]; int i, k, n; double fs = g_pa_fr[0], fn = g_pa_fr[2];
+#define PW(...) do { if (len < max - 400) len += wsprintfA(buf + len, __VA_ARGS__); } while (0)
+    if (!g_ftn[0] || !g_ftn[1] || fs < 1 || fn < 1) return len;
+    PW("\r\n===== VERGLEICH: %u langsame / %u normale Bilder derselben Phasen =====\r\n\r\nZEIT JE BILD in us (langsam / normal):\r\n", g_ftn[0], g_ftn[1]);
+    for (i = 0; i < 6; i++) PW("  %7d  %7d  %s\r\n", (int)(g_ftm[0][i] * 1000.0 / g_ftn[0]), (int)(g_ftm[1][i] * 1000.0 / g_ftn[1]), sn[i]);
+    PW("Draws %d / %d, Dreiecke %d / %d, VB-Locks %d / %d\r\n", (int)(g_ftd[0][0] / g_ftn[0]), (int)(g_ftd[1][0] / g_ftn[1]),
+       (int)(g_ftd[0][1] / g_ftn[0]), (int)(g_ftd[1][1] / g_ftn[1]), (int)(g_ftd[0][2] / g_ftn[0]), (int)(g_ftd[1][2] / g_ftn[1]));
+    PW("\r\nABSTAND zum vorigen langsamen Bild, in Bildern (31 = mehr):"); for (i = 1; i < 32; i++) if (g_ftgap[i]) PW(" %d:%u", i, g_ftgap[i]);
+    PW("\r\nABSTAND in ms (31x = mehr):"); for (i = 0; i < 32; i++) if (g_ftms[i]) PW(" %d0:%u", i, g_ftms[i]);
+    PW("\r\nBildzaehler mod 8:"); for (i = 0; i < 8; i++) PW(" %u", g_ftmod[i]);
+    PW("\r\nProben je 100 Bilder: %d / %d\r\n", (int)(g_pa_smp[0] * 100.0 / fs), (int)(g_pa_smp[2] * 100.0 / fn));
+    {   /* by module */
+        static DWORD mb[64], mk[64]; static double mc[64][2]; int nm_ = 0, c;
+        memset(mc, 0, sizeof(mc));
+        for (c = 0; c < 2; c++) for (i = 0; i < PR_HASH; i++) { PRE *e = &g_pd[c][i]; DWORD mbi[7]; int j;
+            if (!e->cnt || e->kind) continue;
+            if (!VirtualQuery((void *)e->key, mbi, sizeof(mbi))) continue;
+            for (j = 0; j < nm_ && mb[j] != mbi[1]; j++) ;
+            if (j == nm_) { if (nm_ == 64) continue; mb[nm_] = mbi[1]; mk[nm_++] = e->key; }
+            mc[j][c] += e->cnt; }
+        PW("\r\nMODULE, Proben je 100 Bilder (langsam / normal):\r\n");
+        for (i = 0; i < nm_; i++) if (mc[i][0] * 100.0 / fs >= 1.0) { mod_name(mk[i], nm, 128); PW("  %6d  %6d  %s\r\n", (int)(mc[i][0] * 100.0 / fs), (int)(mc[i][1] * 100.0 / fn), nm); }
+    }
+    for (k = 1; k >= 0; k--) {
+        PW("\r\n%s, Proben je 1000 Bilder (mehr / langsam / normal):\r\n", k ? "RUECKSPRUNGADRESSEN IRGENDWO AUF DEM STAPEL (auch veraltete, Unterschied zaehlt)" : "WO STEHT DER THREAD (EIP)");
+        for (i = 0; i < PR_HASH; i++) { PRE *e = &g_pd[0][i]; df[i] = e->cnt && e->kind == k ? e->cnt * 1000.0 / fs - pd_cnt(1, e->key, k) * 1000.0 / fn : 0; }
+        for (n = 0; n < (k ? 150 : 60); n++) {
+            int b = -1; for (i = 0; i < PR_HASH; i++) if (df[i] > 0 && (b < 0 || df[i] > df[b])) b = i;
+            if (b < 0 || df[b] < 5.0) break;
+            mod_name(g_pd[0][b].key, nm, 128);
+            PW("  %6d  %6d  %6d  %08X  %s\r\n", (int)df[b], (int)(g_pd[0][b].cnt * 1000.0 / fs), (int)(pd_cnt(1, g_pd[0][b].key, k) * 1000.0 / fn), g_pd[0][b].key, k ? "" : nm);
+            df[b] = 0;
+        }
+    }
+#undef PW
+    return len;
+}
 static void auto_frame(int hitch)   /* v25: samples of a slow frame (0) / hitch (1) into auto tables */
 {
     int k, n = g_fsn;
@@ -5019,6 +5820,7 @@ static void pr_dump_auto(void)
           } }
     }
 #undef PW
+    len = cmp_dump(buf, len, sizeof(buf));   /* v1.31 */
     wsprintfA(path, "%s" MODDIR "profil_auto.txt", g_dir);
     h = CreateFileA(path, 0x40000000, 1, 0, 2, 0x80, 0);
     if (h != (HANDLE)-1) { WriteFile(h, buf, len, &w, 0); CloseHandle(h); }
@@ -5033,9 +5835,10 @@ static DWORD WINAPI prof_thread(void *p)
         if (g_prof_on && g_prof_until) { QueryPerformanceCounter(&t); if (t > g_prof_until) { g_prof_until = 0; g_prof_on = 0; } }
         if (g_fs_mark) {                                   /* frame boundary: count samples of slow frames separately */
             int k, sl = -1, m = g_fs_mark; for (k = 0; k < g_pr_nt; k++) if (g_pr_tid[k] == g_main_tid) sl = k;
-            if (g_prof_on && m != 2 && sl >= 0) { for (k = 0; k < g_fsn; k++) { DWORD *f = g_fs[k];
+            if (g_prof_on && (m == 1 || m == 3) && sl >= 0) { for (k = 0; k < g_fsn; k++) { DWORD *f = g_fs[k];
                     pr_add(f[0], sl, 6); pr_add(f[1] ? f[1] : f[0], sl, 7); if (f[1]) pr_chain(f + 1, sl | 0x80); } g_pr_slow += g_fsn; g_pr_nslow++; }
-            if (g_auto && g_first_present && m != 2) auto_frame(m == 3);
+            if (g_auto && g_first_present && (m == 1 || m == 3)) auto_frame(m == 3);
+            if (g_auto && g_first_present && (m == 1 || m == 4)) cmp_frame(m == 4);   /* v1.31 */
             g_fsn = 0; g_fs_mark = 0;
         }
         if (g_auto_dump && g_auto) { QueryPerformanceCounter(&t); if (!last_dump || t - last_dump > 5 * g_tf) { g_auto_dump = 0; last_dump = t; pr_dump_auto(); } }
@@ -5077,6 +5880,6 @@ static void prof_on_present(void)   /* from Present: end the startup profile 3 s
 BOOL WINAPI DllMain(HMODULE h, DWORD reason, void *r)
 {
     (void)r;
-    if (reason == 1) { g_self = h; init_paths(); install_setproj_hook(); install_caminit_patch(); install_land_patch(); install_shc_patch(); install_mmupd_patch(); install_d3dx_fix(); install_shadow_budget(); install_mode_hook(); prof_start_boot(); }
+    if (reason == 1) { g_self = h; init_paths(); install_setproj_hook(); install_caminit_patch(); install_land_patch(); install_tq_hooks(); install_lb_hooks(); install_shc_patch(); install_mmupd_patch(); install_d3dx_fix(); install_shadow_budget(); install_mode_hook(); prof_start_boot(); }
     return 1;
 }

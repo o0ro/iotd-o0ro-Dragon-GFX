@@ -2,6 +2,62 @@
 
 All notable changes to `dragon_gfx.dll`. Versions up to v45 were counted as v1, v2, …; from v0.45 on the version is shown as v0.XX.
 
+## v1.35 – 2026-12-25
+Measured in the game: `FigureBatch` saves about 35 % of the draw calls, but no time (about 15 ms per frame with and without).
+- Fixed: the ground was missing since v1.34. Direct3D 8 has two kinds of index buffers with their own lock function; the mod used the
+  function of the wrong kind.
+- Fixed: for the same reason `FigureBatch` never combined any creature parts in v1.34. It now works.
+- `FigureBatch` leaves parts alone while the game uses software vertex processing (combined drawing breaks the state of Direct3D there).
+
+## v1.34 – 2026-12-25
+Broken (ground missing, figure batching without effect), fixed in v1.35.
+- Faster drawing of creatures: the game draws them bone by bone, up to 11000 draw calls per frame. Parts with the same texture,
+  material and lights are now drawn in one call; the picture stays the same. `[Graphics] FigureBatch=0` in `dragon_gfx.ini` switches
+  back to the way of the game. `[Debug] FigureTest=1` compares both ways every 10 s and writes the result to the log.
+- Less work per draw call: the vertex format and buffer are no longer asked from Direct3D before every call.
+- Removed: `CoreTest` of v1.33 (result: the slow CPU cores are not the reason; the sampling profiler costs about 8 % and should stay off).
+
+## v1.33 – 2026-12-25
+- Debug only: `[Debug] CoreTest=1` compares three modes every 10 s (normal, only the fast CPU cores, without the sampling profiler) and
+  writes the result to the log.
+- Removed: the key thread of v1.32 (`KeyThread`, `KeyTest`). The test showed no gain.
+
+## v1.32 – 2026-12-25
+- Test version: key queries in a separate thread. No measurable gain, removed again in v1.33.
+
+## v1.31 – 2026-12-25
+- Debug only (AUTO PROFILE): `profil_auto.txt` now compares slow frames with the normal frames next to them (time per section, code
+  positions, modules, distance between slow frames). Nothing changes in the game.
+
+## v1.30 – 2026-12-25
+- Faster minimap with many enemies: every marker on the map requested a new vertex buffer from the graphics driver, which made the
+  game wait. The markers now share one buffer; the picture stays the same.
+
+## v1.29 – 2026-12-25
+Not tested in the game yet.
+- Faster ground drawing: the game draws the ground with thousands of single draw calls per frame although the texture changes only
+  a few dozen times. All triangles with the same texture are now drawn in one call; the picture stays the same. This helps most with
+  GROUND TEXTURES 1 to 3, but also without them. `[Graphics] TerrainBatch=0` in `dragon_gfx.ini` switches back to the way of the game.
+- ANISOTROPIC FILTER only works where it is visible: on textures with smaller levels (models) and on the ground. Light maps, shadows
+  and effects are no longer filtered this way.
+
+## v1.28 – 2026-12-25
+Not tested in the game yet.
+- New setting GROUND TEXTURES (GRAPHICS SETTINGS, off by default): the game uses the finer ground textures only right around
+  the camera; levels 1 to 3 use them farther away. Needs more video memory and loading. `[Graphics] TerrainDetail` (0 to 3).
+- ANISOTROPIC FILTER moved from the tab VIEW to the top of GRAPHICS SETTINGS. The ground textures of the game have no smaller
+  levels and are mostly magnified, so the filter alone hardly changes the ground; it works on models.
+- Fixed: the function `DG_HudHidden` was exported under a decorated name only, so other mods did not notice the hidden HUD.
+
+## v1.27 – 2026-12-25
+- Anisotropic filtering (tab VIEW, `[Graphics] Anisotropy` = 0/2/4/8/16, default off): sharper textures on surfaces seen at an angle, above all distant terrain. The game itself only knows linear filtering. Takes effect immediately; checked against the limits of the graphics card.
+- Photo mode, tab SCENE: slider RAINBOW shows the game's own rainbow (opposite the sun) in five strengths, 7 % = as faint as in the game. It stays until Free Cam ends.
+- Camera path (photo mode, new tab PATH): the camera moves smoothly through up to 12 points or once around the dragon. Duration 5 s to 10 min, repeat, soft start and stop. In Free Cam: P sets a point, Backspace removes the last one, Enter runs and stops it. HUD and panel are hidden meanwhile. Points are stored in `[CamPath]`.
+- Time-lapse: switch WITH CAMERA PATH lets the path run during the recording, over exactly the recording time.
+
+## v1.26 – 2026-12-25
+- Network game guard: while a network game runs (host or client), photo mode and time-lapse no longer change the time of day, day speed or game speed, because that would only change the world on one PC. The photo panel shows a note instead of these sliders. Camera, colors, effects, screenshots and time-lapse recording keep working. `[Network] Guard=0` in `dragon_gfx.ini` switches the guard off.
+
 ## v1.25 – 2026-12-03
 - New export `DG_HudHidden()`: other mods can ask whether the game HUD is hidden (HUD key, photo mode). ScaleUp v0.10 uses it to hide its buff and bounty display.
 

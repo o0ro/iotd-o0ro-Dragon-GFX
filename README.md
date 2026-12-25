@@ -50,6 +50,8 @@ The game's own graphics options, with more values than the game offers. Most of 
 
 | Option | Values |
 |---|---|
+| **Anisotropic filter** | Off, 2x, 4x, 8x, 16x – sharper models and ground seen at an angle (the game only knows linear filtering) |
+| **Ground textures** | Off, 1–3 – the game uses its finer ground textures only right around the camera; levels 1–3 use them farther away (more video memory) |
 | Quality preset / custom quality | Preset 0–2 / own settings |
 | Geometry, effects, clouds, static shadows | 0–2 |
 | Sky | On / off |
@@ -67,6 +69,8 @@ The game's own graphics options, with more values than the game offers. Most of 
 | Skip gamepad scan* | Faster start without a gamepad |
 
 <p align="center"><img src="screenshots/iotd_gfx_menu_graphics.png" alt="Game graphics settings" width="420"></p>
+
+**Faster drawing** (on by default, the picture stays the same): the game draws the ground and the creatures with thousands of single draw calls per frame. The mod combines parts with the same texture into one call (`[Graphics] TerrainBatch`, `FigureBatch` in `dragon_gfx.ini`; `0` = the way of the game). Minimap markers share one buffer instead of asking the driver for a new one each time.
 
 ##### Default vs. maximum
 **ALL MAXIMUM** sets every value to the highest supported level, **DEFAULTS** goes back to the game defaults.
@@ -275,14 +279,15 @@ Soft focus, tilt-shift, glow, color fringe and color style need the copied image
 `dragon_gfx-mod/tools/shrink_png.bat` makes the screenshots smaller without any quality loss (double-click, or drag files onto it).
 
 #### Photo mode panel
-While photo mode is on (**F8**), a separate panel with five tabs is shown. Time and speed only act while photo mode is on; X hides the panel until the next photo mode.
+While photo mode is on (**F8**), a separate panel with six tabs is shown. In a network game ([NetWing](https://github.com/o0ro/iotd-o0ro-NetWing)) photo mode and time-lapse leave time of day, day speed and game speed alone, since that would change the world on one PC only. Time and speed only act while photo mode is on; X hides the panel until the next photo mode.
 
 | Tab | Options |
 |---|---|
-| SCENE | Time of day (half-hour steps), freeze time, day speed STOP to x1000, game speed 0–500 %, camera field of view 40–160 % and zoom x1–x8 (photo mode only), *restore time afterwards* (time of day, day speed and game speed return when photo mode ends) |
+| SCENE | Time of day (half-hour steps), freeze time, day speed STOP to x1000, game speed 0–500 %, camera field of view 40–160 % and zoom x1–x8 (photo mode only), RAINBOW (the game's own rainbow opposite the sun, five strengths), *restore time afterwards* (time of day, day speed and game speed return when photo mode ends) |
 | COLOR | Color correction on / off, brightness, contrast, warmth, vignette |
 | TILT-SHIFT | Tilt-shift with presets (MODEL KIT, CITY FROM ABOVE, FOREGROUND, HORIZON, SOFT, EXTREME), focus, width, strength, miniature look, spirit level (camera angle, green zone 30–60° is best for the miniature effect), tips for good shots |
 | EFFECTS | Color style, glow, color fringe, film grain, frame format bars (also in screenshots and time-lapses) |
+| PATH | Camera path: the camera moves smoothly through up to 12 points or once around the dragon, 5 s to 10 min, repeat, soft start and stop. In Free Cam: **P** sets a point, **Backspace** removes the last one, **Enter** runs and stops it |
 | TIME-LAPSE | See below |
 
 | SCENE | COLOR | TILT-SHIFT | EFFECTS | TIME-LAPSE |
@@ -296,6 +301,7 @@ Records the scene in photo mode and saves it to `dragon_gfx-mod/screenshots`:
 - The tab is split into four numbered sections (1. RECORDING, 2. TIME OF DAY, 3. GAME, 4. FILE) with tooltips. A calculator shows how many times faster the video runs, which game time (from – to) it shows and how many video seconds one game hour lasts.
 - Format **GIF** (own encoder, 5–30 s at 20 frames/s, 320–960 px wide), **MP4 H.264**, **MP4 H.265** or GIF + MP4. MP4 uses Windows Media Foundation (no extra program), 30 frames/s, 640–2560 px wide or like the game window. Without an H.265 encoder H.264 is used.
 - Optionally every frame as PNG.
+- Switch **WITH CAMERA PATH**: the camera path runs during the recording, over exactly the recording time.
 
 <p align="center"><img src="screenshots/iotd_gfx_timelapse_demo.gif" alt="Time-lapse demo"><br><sub>Time-lapse GIF made in photo mode (shown smaller here: 560 px, 10 frames/s)</sub></p>
 
